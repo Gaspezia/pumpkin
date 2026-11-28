@@ -5,6 +5,7 @@ mod login_and_movement;
 mod loot_tables;
 mod player_actions;
 mod polar_bear;
+mod rider_recenter;
 mod sheep_shearing;
 mod sign_authorization;
 mod status_ping;
@@ -54,6 +55,8 @@ pub async fn run_bot_tests(
     sign_authorization::run_sign_authorization_tests(server, addr, summary_lines).await?;
 
     teleport_recenter::run_teleport_recenter_test(server, addr, summary_lines).await?;
+
+    rider_recenter::run_rider_recenter_test(server, addr, summary_lines).await?;
 
     embedded_stop::run_embedded_stop_test(summary_lines).await?;
 
