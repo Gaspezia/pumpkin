@@ -50,6 +50,7 @@ Mise a jour : `gaspezia/update.sh` (merge, jamais de rebase). Aucune PR ni messa
 | 62 | Un objet jete depuis un menu ouvert (`THROW`, clic hors fenetre) declenche `PlayerDropItemEvent` ; si un plugin l'annule, la pile reste en place et la fenetre + le curseur sont resynchronises ; depend du patch 61. |
 | 63 | Plugins WASM : `hide-entity` / `show-entity` par joueur (hote v0.2, Bukkit `Player.hideEntity`/`showEntity`) pour toute entite, pas seulement les joueurs ; la visibilite tient quand l'entite sort puis rentre de portee. |
 | 64 | Jamais deux fois la creation d'un objectif de scoreboard ou d'une equipe vers un meme client : un `Add`/`Create` deja annonce devient `Update` (kick « Network Protocol Error », Gaspezia/Backlogs#220). |
+| 65 | La vue d'un passager suit sa monture : la branche passager de `apply_client_move` appelle `chunker::update_position` a chaque paquet `Rot`, comme vanilla `handleMovePlayer` (`isPassenger()` -> `getChunkSource().move(player)`). Avant, un cavalier d'une monture deplacee par le serveur (mouton pousse par `set_velocity`, wagonnet) ne recevait plus les chunks suivants. Backlogs#296. |
 | 37 | Combat PvP 1.8, lot 3 (L7, canne a peche) : lancer 1,5, gravite 0,04 puis trainee 0,92/0,5, accroche par un coup a 0 degat (recul et invulnerabilite), jamais de traction d'un joueur, flotteur retire si la canne n'est plus tenue | branche `gaspezia-patch/pvp18-rod` | aucune (propre au fork) | PR Gaspezia/pumpkin #39 | 2026-11-21 |
 | 36 | Combat PvP 1.8, lot 3 (L6, projectiles) : depart a l'oeil avec decalage lateral 0,16, imprecision gaussienne 0,0075, ordre deplacement-trainee-gravite des objets lances, fleche dans l'eau, marge de collision 0,3, tireur touchable apres 5 ticks, Frappe sans resistance, potion jetable | branche `gaspezia-patch/pvp18-projectiles` | aucune (propre au fork) | PR Gaspezia/pumpkin #38 | 2026-11-21 |
 | 18 | `hide-player` masque reellement le joueur cote client (destruction de l'entite, plus de spawn tant qu'il est cache, retrait de la tab list) ; `show-player` restaure | branche `gaspezia-patch/hide-player` | aucune (proposable) | PR Gaspezia/pumpkin (lot 3 du 2026-11-20) | 2026-11-20 |
@@ -546,6 +547,13 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - Fichiers : `pumpkin-core/src/world/scoreboard.rs`, `pumpkin-core/src/entity/player.rs`.
 - Upstream/master : meme trou (`send_to_player` renvoie `Mode::Add` pour chaque objectif, `scoreboard.rs:633-637`).
 - Proposable upstream : oui.
+
+### Patch 65 : la vue d'un passager suit sa monture
+
+- Quoi : dans `apply_client_move`, la branche `entity.has_vehicle()` appelle `chunker::update_position` avant de rendre la main. Le client d'un passager d'une monture qu'il ne pilote pas n'envoie que `MovePlayer.Rot` ; le serveur deplace le cavalier avec la monture (`position_rider`), mais plus rien ne recentrait `watched_section`, les tickets et l'appariement des entites. L'appel est idempotent (sortie anticipee si le cylindre est inchange).
+- Pourquoi : Gaspezia/Backlogs#296 (Moutrun Rust : une fois en selle, les chunks suivants n'arrivent jamais). Vanilla `ServerGamePacketListenerImpl.handleMovePlayer`, branche `isPassenger()`, appelle `getChunkSource().move(player)` a chaque paquet. Couvre aussi wagonnets et toute monture deplacee par le serveur.
+- Fichiers : `crates/pumpkin-core/src/entity/player/client_move.rs` ; test : `tools/pumpkin-tester/src/bot_tests/rider_recenter.rs` (job GameTest and Bot Harness : bot en selle sur un mouton deplace de 8 blocs par tick, il n'envoie que des `Rot` ; rouge sans le correctif, vert avec).
+- Proposable upstream : oui (meme trou chez Pumpkin-MC master).
 
 ## CI du fork
 
