@@ -918,12 +918,16 @@ impl HostMob for PluginHostState {
         holder: Option<Resource<Entity>>,
     ) -> wasmtime::Result<()> {
         let entity = self.get(&this)?.clone();
+        // Bukkit `setLeashHolder` reports a refused change as `false`; the WIT function has no
+        // result, so a leash event cancelled by a plugin leaves the leash as it was.
         match holder {
             Some(holder) => {
                 let holder = self.take(holder)?;
                 entity.get_entity().leash_to(holder);
             }
-            None => entity.get_entity().unleash(),
+            None => {
+                entity.get_entity().unleash();
+            }
         }
         Ok(())
     }
