@@ -104,7 +104,8 @@ pub trait ExplosionDamageCalculator: Send + Sync {
         entity: &dyn EntityBase,
         exposure: f32,
     ) -> f32 {
-        let distance = entity
+        let radius = explosion.power as f64 * 2.0;
+        let distance = (entity
             .get_entity()
             .pos
             .load()
@@ -116,15 +117,6 @@ pub trait ExplosionDamageCalculator: Send + Sync {
         (f64::midpoint(damage_multiplier * damage_multiplier, damage_multiplier) * 7.0 * radius
             + 1.0) as f32
     }
-}
-
-/// Vanilla `ExplosionDamageCalculator.getEntityDamageAmount`: `f = 2 * power`,
-/// `e = (1 - distance / f) * exposure`, damage `(e² + e) / 2 * 7 * f + 1`.
-fn vanilla_damage_amount(power: f32, distance: f64, exposure: f32) -> f32 {
-    let radius = f64::from(power) * 2.0;
-    let damage_multiplier = (1.0 - distance / radius) * f64::from(exposure);
-    (f64::midpoint(damage_multiplier * damage_multiplier, damage_multiplier) * 7.0 * radius + 1.0)
-        as f32
 }
 
 /// Default explosion damage calculator implementing vanilla standard explosion rules.
@@ -1427,7 +1419,8 @@ mod tests {
                 );
                 chunks.next_pass();
                 let through_cache = Explosion::calculate_exposure(&center, &body, &chunks, false);
-                let through_world = Explosion::calculate_exposure(&center, &body, world.as_ref(), false);
+                let through_world =
+                    Explosion::calculate_exposure(&center, &body, world.as_ref(), false);
                 assert_eq!(
                     through_cache.to_bits(),
                     through_world.to_bits(),

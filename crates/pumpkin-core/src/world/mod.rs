@@ -4407,12 +4407,11 @@ impl World {
         // Let plugins choose the join position (known or new player) before it is applied
         // or any position packet is sent, like Paper's AsyncPlayerSpawnLocationEvent.
         let position = {
-            let mut event = crate::plugin::api::events::player::player_spawn_location::PlayerSpawnLocationEvent::new(
+            let event = crate::plugin::api::events::player::player_spawn_location::PlayerSpawnLocationEvent::new(
                 player.clone(),
                 position,
             );
-            server.plugin_manager.fire(server, &mut event).await;
-            event.spawn_pos
+            server.plugin_manager.fire(server, event).await.spawn_pos
         };
 
         // Load chunks around the real spawn position before teleporting the client there.
