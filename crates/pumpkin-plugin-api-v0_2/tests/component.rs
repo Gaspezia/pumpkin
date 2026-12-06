@@ -1,7 +1,7 @@
 //! Builds the fixture in `tests/fixture` into a component and runs it on Wasmtime
 //!
-//! The fixture is compiled for `wasm32-wasip2`, so the first run needs
-//! `rustup target add wasm32-wasip2`
+//! The fixture is compiled for `wasm32-wasip3`, so the first run needs
+//! `rustup target add wasm32-wasip3`
 
 // The Android emulator job has no cargo to build the fixture with
 #![cfg(not(target_os = "android"))]
@@ -46,8 +46,6 @@ const ASYNC_CALLBACKS: [&str; 13] = [
     "handle-generate-phase",
 ];
 
-// Opt-level 1 because an unoptimized build of the lifted `event` variant exceeds the Wasm locals
-// limit and the component fails validation
 fn fixture_path() -> &'static PathBuf {
     static FIXTURE: OnceLock<PathBuf> = OnceLock::new();
     FIXTURE.get_or_init(|| {
@@ -61,15 +59,14 @@ fn fixture_path() -> &'static PathBuf {
                 "--example",
                 "component_fixture",
                 "--target",
-                "wasm32-wasip2",
+                "wasm32-wasip3",
                 "--target-dir",
             ])
             .arg(&target_dir)
-            .env("CARGO_PROFILE_DEV_OPT_LEVEL", "1")
             .status()
             .expect("failed to run cargo to build the fixture");
         assert!(status.success(), "building the fixture component failed");
-        target_dir.join("wasm32-wasip2/debug/examples/component_fixture.wasm")
+        target_dir.join("wasm32-wasip3/debug/examples/component_fixture.wasm")
     })
 }
 
@@ -134,6 +131,15 @@ fn component_declares_the_mixed_v0_2_world() {
         );
     }
 
+    // Edits go through the borrowed event resource, so nothing is returned to the host
+    let handle_event = ty
+        .get_export(&engine, "handle-event")
+        .map(|export| export.ty);
+    assert!(
+        matches!(handle_event, Some(ComponentItem::ComponentFunc(func)) if func.results().len() == 0),
+        "handle-event should return nothing"
+    );
+
     let init = ty
         .get_export(&engine, "init-plugin")
         .map(|export| export.ty);
@@ -179,6 +185,7 @@ fn component_declares_the_mixed_v0_2_world() {
 struct State {
     ids: std::sync::Mutex<std::collections::BTreeMap<&'static str, u32>>,
     calls: std::sync::Mutex<Vec<String>>,
+    texts: std::sync::Mutex<Vec<String>>,
     custom_data: std::sync::Mutex<Option<Val>>,
     cancelled_tasks: AtomicU32,
     ender_chest_slots: std::sync::Mutex<Vec<(u8, bool)>>,
@@ -237,9 +244,9 @@ async fn instantiate(
 
     // Recipe builders use HashMap; a deterministic WASI hash seed keeps the fixture reproducible.
     linker
-        .instance("wasi:random/insecure-seed@0.2.12")
+        .instance("wasi:random/insecure-seed@0.3.0")
         .expect("WASI seed")
-        .func_wrap("insecure-seed", |_, (): ()| Ok(((1u64, 2u64),)))
+        .func_wrap("get-insecure-seed", |_, (): ()| Ok(((1u64, 2u64),)))
         .expect("hash seed");
     install_sdk_host(&mut linker);
 
@@ -386,16 +393,22 @@ fn install_sdk_host(linker: &mut Linker<Arc<State>>) {
     }
     use wasmtime::component::Resource;
     let mut context = interface!("context", "context" => ContextResource);
-    for name in [
-        "[method]context.register-event",
-        "[method]context.register-command",
-    ] {
-        context
-            .func_new(name, |mut store, _, params, _| {
-                release_values(&mut store, params)
-            })
-            .expect("context registration");
-    }
+    context
+        .func_new(
+            "[method]context.register-event",
+            |mut store, _, params, _| release_values(&mut store, params),
+        )
+        .expect("context event registration");
+    context
+        .func_new_concurrent(
+            "[method]context.register-command",
+            |accessor, _, params, _| {
+                Box::pin(
+                    async move { accessor.with(|mut store| release_values(&mut store, params)) },
+                )
+            },
+        )
+        .expect("context command registration");
     context
         .func_wrap(
             "[method]context.get-server",
@@ -484,12 +497,25 @@ fn install_sdk_host(linker: &mut Linker<Arc<State>>) {
         .expect("fixture player");
     server
         .func_wrap_concurrent(
-            "[method]server.broadcast",
+            "[method]server.broadcast-message",
             |accessor: &Accessor<Arc<State>>,
-             (_server, text): (Resource<ServerResource>, String)| {
+             (_server, message, _sender): (
+                Resource<ServerResource>,
+                Resource<TextResource>,
+                Resource<TextResource>,
+            )| {
                 Box::pin(async move {
-                    accessor
-                        .with(|mut store| store.data_mut().calls.lock().expect("calls").push(text));
+                    accessor.with(|mut store| {
+                        let text = store
+                            .data_mut()
+                            .texts
+                            .lock()
+                            .expect("texts")
+                            .get(message.rep() as usize)
+                            .cloned()
+                            .unwrap_or_default();
+                        store.data_mut().calls.lock().expect("calls").push(text);
+                    });
                     Ok(())
                 })
             },
@@ -512,6 +538,15 @@ fn install_sdk_host(linker: &mut Linker<Arc<State>>) {
         )
         .expect("enchantment manager");
     let mut player = interface!("player", "player" => PlayerResource);
+    player
+        .func_wrap(
+            "[method]player.get-item-cooldown",
+            |_, (_player, item): (Resource<PlayerResource>, String)| {
+                assert_eq!(item, "minecraft:diamond");
+                Ok((Some(12i32),))
+            },
+        )
+        .expect("get item cooldown");
     player
         .func_new_concurrent(
             "[method]player.set-ender-chest-item",
@@ -540,6 +575,19 @@ fn install_sdk_host(linker: &mut Linker<Arc<State>>) {
             |accessor, _, params, _| {
                 Box::pin(async move {
                     assert_eq!(params[1], Val::String("fixture:diamond".into()));
+                    let Val::Record(fields) = &params[2] else {
+                        return Err(wasmtime::Error::msg("expected a shaped recipe"));
+                    };
+                    assert_eq!(
+                        fields
+                            .iter()
+                            .find(|(name, _)| name == "pattern")
+                            .map(|(_, value)| value),
+                        Some(&Val::List(vec![
+                            Val::String("D".into()),
+                            Val::String("D".into())
+                        ]))
+                    );
                     accessor.with(|mut store| {
                         store
                             .data_mut()
@@ -612,9 +660,15 @@ fn install_sdk_host(linker: &mut Linker<Arc<State>>) {
             .expect("display cast");
     }
     let mut text = interface!("text", "text-component" => TextResource);
-    text.func_wrap("[static]text-component.text", |_, (_text,): (String,)| {
-        Ok((Resource::<TextResource>::new_own(0),))
-    })
+    text.func_wrap(
+        "[static]text-component.text",
+        |store: wasmtime::StoreContextMut<'_, Arc<State>>, (value,): (String,)| {
+            let mut texts = store.data().texts.lock().expect("texts");
+            let id = texts.len() as u32;
+            texts.push(value);
+            Ok((Resource::<TextResource>::new_own(id),))
+        },
+    )
     .expect("text constructor");
     let mut items = interface!("item-stack", "item-stack" => ItemResource);
     items

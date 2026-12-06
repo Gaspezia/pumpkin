@@ -8,7 +8,7 @@ use pumpkin_plugin_api_v0_2::{
     ai::{AiGoal, register_ai_goal},
     commands::{CommandHandler, CommandSuggestionHandler},
     display::EntityDisplayExt,
-    events::{EventData, EventHandler, PlayerChatEvent},
+    events::{EventHandler, EventRef, PlayerChatEvent},
     gametest::{register_async_test, register_entity_predicate, register_void_callback},
     host::{
         command::{
@@ -28,20 +28,15 @@ struct Fixture;
 struct ChatGuard;
 
 impl EventHandler<PlayerChatEvent> for ChatGuard {
-    async fn handle(
-        &self,
-        _server: Server,
-        mut event: EventData<PlayerChatEvent>,
-    ) -> EventData<PlayerChatEvent> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerChatEvent>) {
+        let Ok(mut chat) = event.get() else {
+            return;
+        };
         // has_permission is an async import, so the handler suspends here
-        if !event
-            .player
-            .has_permission("fixture.chat".to_string())
-            .await
-        {
-            event.cancelled = true;
+        if !chat.player.has_permission("fixture.chat".to_string()).await {
+            chat.cancelled = true;
+            let _ = event.set(chat);
         }
-        event
     }
 }
 
@@ -125,7 +120,7 @@ impl Plugin for Fixture {
 
     async fn on_load(&self, context: Context) -> Result<()> {
         use pumpkin_plugin_api_v0_2::{
-            ItemStack, ItemStackExt, PlayerEnderChestExt, TextComponent,
+            ItemStack, ItemStackExt, PlayerCooldownExt, PlayerEnderChestExt, TextComponent,
             enchantment::EnchantmentBuilder, recipe::ShapedRecipeBuilder,
         };
         context.register_event_handler::<PlayerChatEvent, _>(
@@ -135,11 +130,14 @@ impl Plugin for Fixture {
         );
         let ping = Command::new(&["ping".to_string()], "replies when allowed").execute(Ping);
         let node = CommandNode::literal("complete").suggest(Suggest);
-        context.register_command(ping.then(node), "fixture.ping");
+        context
+            .register_command(ping.then(node), "fixture.ping".to_string())
+            .await;
         let player = context
             .get_server()
             .get_player_by_name("fixture")
             .ok_or("missing fixture player")?;
+        assert_eq!(player.get_cooldown_ticks("diamond"), Some(12));
         player
             .set_all_ender_chest_items([Some(ItemStack::new("minecraft:diamond", 2))])
             .await;
@@ -148,7 +146,7 @@ impl Plugin for Fixture {
             .set_all_ender_chest_items(std::iter::repeat_with(|| None).take(30))
             .await;
         ShapedRecipeBuilder::new("fixture:diamond", ItemStack::of("diamond", 2))
-            .pattern(["DD"])
+            .pattern(["   ", " D ", " D "])
             .key('D', "diamond")
             .register_to_context(&context)
             .await
@@ -167,11 +165,19 @@ impl Plugin for Fixture {
         });
         let message = std::cell::Cell::new("fixture task ran".to_string());
         schedule_delayed_task(20, move |server| async move {
-            server.broadcast(message.into_inner()).await;
+            server
+                .broadcast_message(
+                    TextComponent::text(&message.into_inner()),
+                    TextComponent::text("Server"),
+                )
+                .await;
         });
         schedule_repeating_task(20, 40, |server| async move {
             server
-                .broadcast("fixture repeating task ran".to_string())
+                .broadcast_message(
+                    TextComponent::text("fixture repeating task ran"),
+                    TextComponent::text("Server"),
+                )
                 .await;
         });
         Ok(())

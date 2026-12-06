@@ -71,6 +71,10 @@ impl WitherSkullEntity {
 }
 
 impl EntityBase for WitherSkullEntity {
+    fn is_on_fire(&self) -> bool {
+        false
+    }
+
     fn get_block_explosion_resistance(&self, block: &Block, resistance: f32) -> f32 {
         if self.is_dangerous() && WitherEntity::can_destroy(block) {
             resistance.min(0.8)
@@ -182,10 +186,11 @@ impl EntityBase for WitherSkullEntity {
                     show_icon: true,
                     blend: true,
                 };
+                let effect_source: &dyn EntityBase = owner.as_deref().unwrap_or(self);
                 if let Some(player) = entity.get_player() {
-                    player.add_effect(effect);
+                    player.add_effect_with_source(effect, effect_source);
                 } else {
-                    living.add_effect(effect);
+                    living.add_effect_with_source(effect, Some(effect_source));
                 }
             }
         }

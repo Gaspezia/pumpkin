@@ -219,7 +219,8 @@ impl HungerManager {
     /// Add hunger manually
     pub fn add_hunger(&self, hunger: u8) {
         let current = self.level.load();
-        self.level.store((current + hunger).min(MAX_FOOD));
+        self.level
+            .store(current.saturating_add(hunger).min(MAX_FOOD));
     }
 
     /// Add saturation manually
@@ -315,5 +316,13 @@ mod tests {
         assert!(!s.starve);
         let s = legacy_step((0, 0.0, 0.0, 79), Difficulty::Hard, true, true, 1.0);
         assert!(s.starve);
+    }
+
+    #[test]
+    fn saturation_amplifier_255_at_full_food_stays_at_max() {
+        // Vanilla `FoodData.add` clamps `food + foodLevel` in int, so it cannot wrap.
+        let hunger = HungerManager::default();
+        hunger.add_hunger(u8::MAX);
+        assert_eq!(hunger.level.load(), MAX_FOOD);
     }
 }
