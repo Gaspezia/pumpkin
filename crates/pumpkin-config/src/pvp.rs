@@ -1,14 +1,18 @@
 use serde::{Deserialize, Serialize};
 
 /// Combat rules used for melee, knockback and sprinting.
-#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq, toml_spanner::Toml,
+)]
 pub enum CombatMode {
     /// Current vanilla rules (attack cooldown, modern knockback).
     #[default]
     #[serde(rename = "modern")]
+    #[toml(rename = "modern")]
     Modern,
     /// Minecraft 1.8 combat: no attack cooldown, 1.8 damage table and knockback.
     #[serde(rename = "legacy_1_8")]
+    #[toml(rename = "legacy_1_8")]
     Legacy1_8,
 }
 
@@ -43,6 +47,7 @@ pub struct PVPConfig {
     #[toml(default = Self::default().swing)]
     pub swing: bool,
     /// Combat ruleset: `"modern"` (default) or `"legacy_1_8"`.
+    #[toml(default = Self::default().combat)]
     pub combat: CombatMode,
 }
 

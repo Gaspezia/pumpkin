@@ -625,6 +625,41 @@ mod tests {
         }
     }
 
+    /// The server reads `pumpkin.toml` through `toml-spanner`, not serde: `[pvp] combat` must
+    /// be read there too, or Arena and BedWars silently fall back to modern combat.
+    #[test]
+    fn pvp_combat_is_read_through_toml_spanner() {
+        use crate::CombatMode;
+        let path = std::path::Path::new("pumpkin.toml");
+
+        let (config, _, diagnostics) =
+            parse_configuration::<PumpkinConfig>("[pvp]\ncombat = \"legacy_1_8\"\n", path);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(config.advanced.pvp.combat, CombatMode::Legacy1_8);
+        assert!(config.advanced.pvp.enabled);
+
+        let (config, _, diagnostics) =
+            parse_configuration::<PumpkinConfig>("[pvp]\ncombat = \"modern\"\n", path);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(config.advanced.pvp.combat, CombatMode::Modern);
+
+        // Absent: modern, without a diagnostic.
+        let (config, _, diagnostics) =
+            parse_configuration::<PumpkinConfig>("[pvp]\nenabled = false\n", path);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(config.advanced.pvp.combat, CombatMode::Modern);
+        assert!(!config.advanced.pvp.enabled);
+
+        // Unknown value: modern, and the operator is told.
+        let (config, _, diagnostics) =
+            parse_configuration::<PumpkinConfig>("[pvp]\ncombat = \"legacy\"\n", path);
+        assert!(
+            diagnostics.iter().any(|d| d.contains("pvp.combat")),
+            "{diagnostics:?}"
+        );
+        assert_eq!(config.advanced.pvp.combat, CombatMode::Modern);
+    }
+
     #[test]
     fn valid_configuration_has_no_diagnostics() {
         let source = "default_gamemode = \"Creative\"\nforce_gamemode = true\n";
