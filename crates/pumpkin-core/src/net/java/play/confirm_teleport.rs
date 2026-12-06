@@ -118,7 +118,9 @@ mod tests {
         // `/tp 1000 100 1000`: chunks there were never sent, so the client cannot move.
         let target = Vector3::new(1000.5, 100.0, 1000.5);
         player.teleport(target, None, None, world);
-        assert_eq!(player.watched_section.load().center, Vector2::new(0, 0));
+        // Gaspezia fork (patch 54): the view already moves when the teleport is sent
+        // (`ServerPlayer.teleportTo` -> `ChunkMap.move`); the confirmation recenters again, idempotently.
+        assert_eq!(player.watched_section.load().center, Vector2::new(62, 62));
 
         let ClientPlatform::Java(java) = player.client.as_ref() else {
             return Err("not a Java client".into());
