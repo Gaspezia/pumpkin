@@ -1,6 +1,7 @@
-// Build de l'image de base Pumpkin (fork Gaspezia). Seule la branche `gaspezia` porte ce fichier.
+// Build de l'image de base Pumpkin (fork Gaspezia). Branches construites : `gaspezia` et `gaspezia-next`.
 //   rust   : cargo build --release -p pumpkin --features plugin-v0_2
-//   kaniko : image runtime (gaspezia/Dockerfile) -> docker-private-mc/pumpkin:<sha complet> + :gaspezia
+//   kaniko : image runtime (gaspezia/Dockerfile) -> docker-private-mc/pumpkin:<sha complet>
+//            + :gaspezia pour la branche `gaspezia` seulement (`gaspezia-next` ne pousse que le sha)
 // Si le build manque de memoire : gaspezia/build-local.sh (a noter dans le journal du pilote).
 pipeline {
   agent {
@@ -65,7 +66,7 @@ spec:
 
   stages {
     stage('Compiler') {
-      when { branch 'gaspezia' }
+      when { anyOf { branch 'gaspezia'; branch 'gaspezia-next' } }
       steps {
         container('rust') {
           sh 'cargo build --release -p pumpkin --features plugin-v0_2'
@@ -74,20 +75,20 @@ spec:
     }
 
     stage('Image (Kaniko)') {
-      when { branch 'gaspezia' }
+      when { anyOf { branch 'gaspezia'; branch 'gaspezia-next' } }
       steps {
         script {
           env.GIT_SHA = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
           env.IMAGE_SHA    = "${DOCKER_REGISTRY}/pumpkin:${env.GIT_SHA}"
-          env.IMAGE_STABLE = "${DOCKER_REGISTRY}/pumpkin:gaspezia"
+          // `:gaspezia` is what the runtime images build on: only the `gaspezia` branch may move it.
+          def stable = (env.BRANCH_NAME == 'gaspezia') ? "--destination ${DOCKER_REGISTRY}/pumpkin:gaspezia" : ''
           sh 'rm -rf build-context && mkdir build-context && cp target/release/pumpkin gaspezia/Dockerfile build-context/'
           container('kaniko') {
             sh """
               /kaniko/executor \\
                 --context dir://\$(pwd)/build-context \\
                 --dockerfile build-context/Dockerfile \\
-                --destination ${env.IMAGE_SHA} \\
-                --destination ${env.IMAGE_STABLE}
+                --destination ${env.IMAGE_SHA} ${stable}
             """
           }
         }
