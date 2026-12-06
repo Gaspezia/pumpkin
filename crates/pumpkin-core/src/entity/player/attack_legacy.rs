@@ -106,7 +106,7 @@ impl Player {
 
         let attacker_entity = &self.living_entity.entity;
         let critical = combat_legacy::is_critical(
-            self.living_entity.fall_distance.load(),
+            attacker_entity.fall_distance.load(),
             attacker_entity.on_ground.load(Ordering::Relaxed),
             self.living_entity.on_climbable(),
             attacker_entity.is_in_water(),
@@ -123,12 +123,13 @@ impl Player {
         }
 
         let old_movement = victim_entity.velocity.load();
+        let damage_type = item_stack
+            .get_data_component::<pumpkin_data::data_component_impl::DamageTypeImpl>()
+            .map_or(DamageType::PLAYER_ATTACK, |dt| dt.damage_type);
         if !victim.damage_with_context(
             victim.as_ref(),
             damage,
-            item_stack
-                .get_data_component::<pumpkin_data::data_component_impl::DamageTypeImpl>()
-                .map_or(DamageType::PLAYER_ATTACK, |dt| dt.damage_type),
+            damage_type,
             None,
             Some(self),
             Some(self),
@@ -136,7 +137,12 @@ impl Player {
             return;
         }
 
-        crate::enchantment::EnchantmentHelper::on_post_attack(self, victim_entity, &item_stack);
+        crate::enchantment::EnchantmentHelper::on_post_attack(
+            self,
+            victim.as_ref(),
+            &item_stack,
+            damage_type,
+        );
 
         // The extra push needs an accepted hit, a partial one during the invulnerability
         // included (then nothing is sent and the server-side motion keeps the push).
