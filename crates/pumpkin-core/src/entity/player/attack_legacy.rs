@@ -64,6 +64,7 @@ fn attack_attribute(player: &Player, stack: &ItemStack) -> f64 {
 
 impl Player {
     /// The 1.8 melee hit: no cooldown, no sweep, no attack sound, table of 1.8 weapons.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn attack_legacy(&self, victim: &Arc<dyn EntityBase>) {
         let world = self.world();
         let victim_entity = victim.get_entity();
