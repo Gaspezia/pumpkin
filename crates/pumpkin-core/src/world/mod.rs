@@ -9147,7 +9147,7 @@ mod tests {
         let explosion = Explosion::new(1.0, Vector3::default(), BlockInteraction::Keep)
             .with_indirect_source(Some(owner.clone()));
         assert!(!explosion.touches_blocks());
-        let event = World::explosion_event(&explosion);
+        let event = super::World::explosion_event(&explosion);
         assert_eq!(event.owner_id, Some(owner.get_entity().entity_id));
         assert!(event.blocks.is_empty());
         world.level.shutdown().await;
