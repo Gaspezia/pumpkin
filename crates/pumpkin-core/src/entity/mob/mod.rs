@@ -1400,11 +1400,11 @@ impl MobEntity {
         let category = entity.entity_type.category;
         let persistent =
             self.persistence_required.load(Relaxed) || mob.requires_custom_persistence();
-        let disallowed_in_peaceful = world.level_info.load().difficulty
-            == pumpkin_util::Difficulty::Peaceful
-            && !is_allowed_in_peaceful(entity.entity_type);
-        // Persistent or peaceful-removed mobs never need the player search (`Mob.java:687-695`).
-        let nearest_dist_sq = if persistent || disallowed_in_peaceful {
+        // `Mob.java:691` (Peaceful discard) runs in the world tick, at the mob's own slot in the
+        // entity list, before its turn (upstream #4639): a rider is not discarded by its vehicle's tick.
+        let disallowed_in_peaceful = false;
+        // Persistent mobs never need the player search (`Mob.java:695`).
+        let nearest_dist_sq = if persistent {
             None
         } else {
             // `Level.getNearestPlayer(this, -1)`: any distance, spectators excluded.
