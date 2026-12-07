@@ -36,8 +36,10 @@ spec:
       tty: true
       resources:
         # Mesure 2026-11-10 : lien final (LTO fat) = 9,9 Go de RSS pour un seul processus. A 8Gi : OOMKilled (builds #2 a #4).
-        requests: { cpu: "2", memory: "8Gi", ephemeral-storage: "10Gi" }
-        limits:   { cpu: "4", memory: "12Gi", ephemeral-storage: "16Gi" }
+        # 2026-12-07 : apres la MAJ upstream le lien monte a 13,1 Go (OOMKilled a 12Gi). requests = limits (QoS garanti) :
+        # la memoire est reservee, aucun pod voisin n'est tue.
+        requests: { cpu: "2", memory: "15Gi", ephemeral-storage: "10Gi" }
+        limits:   { cpu: "4", memory: "15Gi", ephemeral-storage: "16Gi" }
     - name: kaniko
       image: gcr.io/kaniko-project/executor:debug
       command: ["/busybox/cat"]
