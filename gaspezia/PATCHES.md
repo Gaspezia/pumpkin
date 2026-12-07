@@ -2,13 +2,14 @@
 
 Branche `gaspezia` = `upstream/master` + les lignes ci-dessous + ce dossier `gaspezia/` (CI, docs).
 Mise a jour : `gaspezia/update.sh` (merge, jamais de rebase). Aucune PR ni message n'est poste sur Pumpkin-MC.
+Depuis le 2026-12-07 (branche `gaspezia-next`, Gaspezia/Backlogs#293) : base `upstream/master` @ `3a28fa8db`, SDK invite v0.2 d'upstream ; voir « Mise a jour du 2026-12-07 » en fin de fichier.
 
 ## Patches
 
 | # | Sujet | Commit(s) | PR / issue upstream | Statut | Date |
 |---|-------|-----------|---------------------|--------|------|
-| 1 | SDK invite du plugin API v0.2 (`plugin-v0_2`) | merge `1a5cff98f` (tete de PR `0740d3f6`), remis a jour le 2026-11-16 (tete `cc9102bd2`, qui retire `pumpkin-plugin-helpers` et retouche le SDK invite) | Pumpkin-MC/Pumpkin#3962 | ouverte, non fusionnee upstream | 2026-11-10 |
-| 2 | Confirmation de teleport : id perime ou inconnu ignore (plus de kick), kick seulement pour un doublon du dernier id sans attente (vanilla `handleAcceptTeleportPacket`) ; branche `gaspezia-patch/ignore-stale-teleport-id`, fichier `crates/pumpkin-core/src/net/java/play/confirm_teleport.rs`. Proposable upstream : oui (correctif autonome, test unitaire inclus) | PR Gaspezia/pumpkin #1 (merge `4558864a4`) | aucune (proposable) | merge | 2026-11-11 |
+| 1 | SDK invite du plugin API v0.2 (`plugin-v0_2`) | merge `1a5cff98f` (tete de PR `0740d3f6`), remis a jour le 2026-11-16 (tete `cc9102bd2`, qui retire `pumpkin-plugin-helpers` et retouche le SDK invite) | Pumpkin-MC/Pumpkin#3962 | remplace upstream par #4606 + #4609 ; abandonne le 2026-12-07 (2 lignes gardees, patchs 5 et 23) | 2026-11-10 |
+| 2 | Confirmation de teleport : id perime ou inconnu ignore (plus de kick), kick seulement pour un doublon du dernier id sans attente (vanilla `handleAcceptTeleportPacket`) ; branche `gaspezia-patch/ignore-stale-teleport-id`, fichier `crates/pumpkin-core/src/net/java/play/confirm_teleport.rs`. Proposable upstream : oui (correctif autonome, test unitaire inclus) | PR Gaspezia/pumpkin #1 (merge `4558864a4`) | aucune (proposable) | abandonne le 2026-12-07 : couvert upstream (#3466) | 2026-11-11 |
 | 3 | `player-spawn-location-event` tire aussi au join (reapplique a la main le 2026-11-16 : upstream a reorganise `spawn_java_player`, #3708) | branche `gaspezia-patch/spawn-location-on-join` | aucune (proposable) | PR Gaspezia/pumpkin #2 | 2026-11-11 |
 | 4 | Metriques du processus pour les plugins v0.2 : `server.get-process-info` (temps CPU, CPU du cgroup, RSS, working set du cgroup, `memory.max`) et `world.get-loaded-chunk-count` (cette 2e fonction existe upstream depuis le 2026-11-16, meme signature : la version upstream est gardee) | branche `gaspezia-patch/process-metrics` | aucune (proposable) | PR Gaspezia/pumpkin #3 | 2026-11-12 |
 | 5 | Feux d'artifice pour les plugins v0.2 : `world.spawn-firework` (fusee avec explosions colorees, explosion immediate optionnelle) | branche `gaspezia-patch/plugin-spawn-firework` | aucune (proposable) | PR Gaspezia/pumpkin #5 | 2026-11-16 |
@@ -17,7 +18,7 @@ Mise a jour : `gaspezia/update.sh` (merge, jamais de rebase). Aucune PR ni messa
 | 19 | Degats de la bordure du monde pour les joueurs hors zone de securite (formule vanilla `outside_border`) | branche `gaspezia-patch/world-border-damage` | aucune (proposable) | PR Gaspezia/pumpkin (lot 4 du 2026-11-20) | 2026-11-20 |
 | 20 | `final-damage` et `health` dans `entity-damage-event` et `entity-damage-by-entity-event` | branche `gaspezia-patch/final-damage` | aucune (proposable) | PR Gaspezia/pumpkin (lot 4 du 2026-11-20) | 2026-11-20 |
 | 21 | Laisse pour les plugins v0.2 (`set-leash-holder`, `get-leash-holder`, `get-leashed-entities`), forme de la PR upstream #3927 | branche `gaspezia-patch/entity-leash` | aucune (proposable) | PR Gaspezia/pumpkin (lot 4 du 2026-11-20) | 2026-11-20 |
-| 22 | `entity-change-block-event` tire a l'atterrissage d'un bloc qui tombe | branche `gaspezia-patch/falling-block-change-event` | aucune (proposable) | PR Gaspezia/pumpkin (lot 4 du 2026-11-20) | 2026-11-20 |
+| 22 | `entity-change-block-event` tire a l'atterrissage d'un bloc qui tombe | branche `gaspezia-patch/falling-block-change-event` | aucune (proposable) | abandonne le 2026-12-07 : couvert upstream | 2026-11-20 |
 | 23 | `entity-explode-event` porte les blocs a detruire (reductibles) et le proprietaire | branche `gaspezia-patch/explosion-blocks` | aucune (proposable) | PR Gaspezia/pumpkin (lot 4 du 2026-11-20) | 2026-11-20 |
 | 24 | `entity.get-owner` / `set-owner` et `world.spawn-primed-tnt` | branche `gaspezia-patch/entity-owner` | aucune (proposable) | PR Gaspezia/pumpkin (lot 4 du 2026-11-20) | 2026-11-20 |
 | 25 | `player.launch-fireball` (puissance, incendiaire, vitesse) | branche `gaspezia-patch/launch-fireball` | aucune (proposable) | PR Gaspezia/pumpkin (lot 4 du 2026-11-20) | 2026-11-20 |
@@ -39,7 +40,7 @@ Mise a jour : `gaspezia/update.sh` (merge, jamais de rebase). Aucune PR ni messa
 | 49 | La bordure du monde se reduit aussi cote serveur : `Worldborder::diameter()` interpole entre l'ancienne taille et la cible sur la duree de `set-size-transition` (vanilla `MovingBorderExtent.getSize`) ; degats, `contains`, `clamp`, distance a la bordure l'utilisent ; `init-client` envoie la taille courante et le temps restant | branche `gaspezia-patch/border-lerp-server` | aucune (proposable) | PR Gaspezia/pumpkin (numero a recaler au merge groupe) | 2026-11-22 |
 | 51 | Disparition des mobs a l'identique de vanilla 26.1 (`Mob.checkDespawn`) : decision pure `despawn_decision`, surcharges `removeWhenFarAway` / `requiresCustomPersistence` par type (villageois, marchand, golems, warden, axolotl, ocelot, nautile, piglin, raiders et patrouilleurs), retrait en Peaceful, plus `mob.set-remove-when-far-away` / `get-remove-when-far-away` (Bukkit `setRemoveWhenFarAway`) | branche `gaspezia-patch/mob-despawn-parity` | aucune (proposable) | PR Gaspezia/pumpkin | 2026-11-22 |
 | 52 | Mannequin vanilla expose aux plugins WASM v0.2 : `mannequin.wit` (`mannequin-entity` : `from-entity`, `get-entity`, `get-profile`, `set-profile`, `set-layers`, `set-main-hand`, `set-immovable`, `set-description`) ; le codec `ProfileImpl` emet la forme statique complete de `ResolvableProfile` (uuid, nom, proprietes) quand `id` et `name` sont presents, et ecrit le modele du patch de skin en booleen (vanilla) | branche `gaspezia-patch/mannequin-wit` | aucune (proposable) | PR Gaspezia/pumpkin (numero a recaler) | 2026-11-23 |
-| 53 | Degats d'explosion vanilla en combat moderne : `get_entity_damage_amount` multiplie par `7 * f` (`f = 2 * puissance`) au lieu de `7 * puissance` ; formule extraite (`vanilla_damage_amount`) et testee contre la formule Java (TNT 4, boule de feu 1, mouton SW 6) ; chemin 1.8 deja juste | branche `gaspezia-patch/explosion-damage-radius` | aucune (proposable) | PR Gaspezia/pumpkin #56 | 2026-11-23 |
+| 53 | Degats d'explosion vanilla en combat moderne : `get_entity_damage_amount` multiplie par `7 * f` (`f = 2 * puissance`) au lieu de `7 * puissance` ; formule extraite (`vanilla_damage_amount`) et testee contre la formule Java (TNT 4, boule de feu 1, mouton SW 6) ; chemin 1.8 deja juste | branche `gaspezia-patch/explosion-damage-radius` | aucune (proposable) | abandonne le 2026-12-07 : couvert upstream (meme formule) | 2026-11-23 |
 | 54 | Une teleportation recentre la vue, les watchers et les tickets de chunks (`Player::request_teleport` appelle `chunker::update_position`), comme vanilla `ServerPlayer.teleportTo` -> `ChunkMap.move` : plus de chunks de l'ancienne zone retenus tant que le joueur reste immobile apres un `/tp` | branche `gaspezia-patch/teleport-recentre-chunks` | aucune (proposable) | PR Gaspezia/pumpkin (numero a recaler au merge groupe) | 2026-11-23 |
 | 56 | Eclairage des cartes chargees : au relight d'un chunk charge sans lumiere, les heightmaps sont recalculees depuis les blocs (`ProtoChunk::recompute_heightmaps_from_blocks`) au lieu de la valeur stockee, souvent perimee ; un conteneur de lumiere uniforme `Empty(v>0)` est envoye (>= 1.18) et sauvegarde (Anvil et pump) en section pleine (`LightContainer::light_bytes`), il n'est plus lu comme noir ; reprend l'idee de Pumpkin-MC#2612 (partie ciel). |
 | 57 | Eclairage des cartes chargees : au relight, le ciel repart de 0 (comme un chunk genere) et non de 15 ; sous un toit opaque, la descente de colonne s'arretait au premier bloc opaque et laissait le 15 de l'amorce dessous. |
@@ -60,8 +61,8 @@ Mise a jour : `gaspezia/update.sh` (merge, jamais de rebase). Aucune PR ni messa
 | 14 | Un spectateur ne peut pas attaquer (garde `may_attack` dans `Player::attack`, commune a Java, Bedrock et aux plugins) | branche `gaspezia-patch/spectator-no-attack` | aucune (proposable) | PR Gaspezia/pumpkin (lot 2 du 2026-11-20) | 2026-11-20 |
 | 13 | `world.create-explosion` : le drapeau `create-fire` pose du feu dans le cratere (regle vanilla) | branche `gaspezia-patch/explosion-fire` | aucune (proposable) | PR Gaspezia/pumpkin (lot 2 du 2026-11-20) | 2026-11-20 |
 | 12 | `entity.set-velocity` d'une entite non joueuse diffuse la vitesse aux clients (comme le `hurtMarked` de Paper) | branche `gaspezia-patch/entity-velocity-broadcast` | aucune (proposable) | PR Gaspezia/pumpkin (lot 2 du 2026-11-20) | 2026-11-20 |
-| 8 | `play-sound`, `play-sound-at` et `stop-sound` de l'hote v0.2 : correspondance fiable entre le variant WIT et `pumpkin_data::sound::Sound` (plus de trap sur tout son) | branche `gaspezia-patch/plugin-play-sound` | aucune (proposable) | PR Gaspezia/pumpkin (lot du 2026-11-19) | 2026-11-19 |
-| 9 | `custom_name` d'un objet garde ses styles (gras, couleurs) a l'encodage reseau : `CustomNameImpl` encode comme `LoreImpl` | branche `gaspezia-patch/custom-name-styles` | aucune (proposable) | PR Gaspezia/pumpkin (lot du 2026-11-19) | 2026-11-19 |
+| 8 | `play-sound`, `play-sound-at` et `stop-sound` de l'hote v0.2 : correspondance fiable entre le variant WIT et `pumpkin_data::sound::Sound` (plus de trap sur tout son) | branche `gaspezia-patch/plugin-play-sound` | aucune (proposable) | abandonne le 2026-12-07 : couvert upstream (#4160) | 2026-11-19 |
+| 9 | `custom_name` d'un objet garde ses styles (gras, couleurs) a l'encodage reseau : `CustomNameImpl` encode comme `LoreImpl` | branche `gaspezia-patch/custom-name-styles` | aucune (proposable) | abandonne le 2026-12-07 : couvert upstream (#4687) | 2026-11-19 |
 | 10 | `display.set-interpolation-start` toujours renvoye au client (champ force comme vanilla) : `SynchedEntityData::set_forced` | branche `gaspezia-patch/forced-interpolation` | aucune (proposable) | PR Gaspezia/pumpkin (lot du 2026-11-19) | 2026-11-19 |
 | 11 | Un trap de plugin journalise sa cause complete (chaine `Caused by`) : `DriverError` et log du scheduler en `Debug` | branche `gaspezia-patch/plugin-trap-cause` | aucune (proposable) | PR Gaspezia/pumpkin (lot du 2026-11-19) | 2026-11-19 |
 
@@ -552,11 +553,61 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 
 - Quoi : dans `apply_client_move`, la branche `entity.has_vehicle()` appelle `chunker::update_position` avant de rendre la main. Le client d'un passager d'une monture qu'il ne pilote pas n'envoie que `MovePlayer.Rot` ; le serveur deplace le cavalier avec la monture (`position_rider`), mais plus rien ne recentrait `watched_section`, les tickets et l'appariement des entites. L'appel est idempotent (sortie anticipee si le cylindre est inchange).
 - Pourquoi : Gaspezia/Backlogs#296 (Moutrun Rust : une fois en selle, les chunks suivants n'arrivent jamais). Vanilla `ServerGamePacketListenerImpl.handleMovePlayer`, branche `isPassenger()`, appelle `getChunkSource().move(player)` a chaque paquet. Couvre aussi wagonnets et toute monture deplacee par le serveur.
-- Fichiers : `crates/pumpkin-core/src/entity/player/client_move.rs` ; test : `tools/pumpkin-tester/src/bot_tests/rider_recenter.rs` (job GameTest and Bot Harness : bot en selle sur un mouton deplace de 8 blocs par tick, il n'envoie que des `Rot` ; rouge sans le correctif, vert avec).
+- Fichiers : `crates/pumpkin-core/src/entity/player/client_move.rs` ; test : `tools/pumpkin-headless-client-bot/src/bot_tests/rider_recenter.rs` (avant le 2026-12-07 : `tools/pumpkin-tester/...`) (job GameTest and Bot Harness : bot en selle sur un mouton deplace de 8 blocs par tick, il n'envoie que des `Rot` ; rouge sans le correctif, vert avec).
 - Proposable upstream : oui (meme trou chez Pumpkin-MC master).
+
+## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
+
+Gaspezia/Backlogs#293. Fusion de `upstream/master` @ `3a28fa8db` (158 commits depuis `2285efe83`, dont #4606 « add v0.2 guest SDK » et #4609 « event devient une ressource ») dans `gaspezia` @ `98836825c`, par `git merge` comme `update.sh` (pas de rebase, pas de relecture des PR). `gaspezia` ne bouge pas tant que les 7 modes ne sont pas valides en staging.
+
+- Conflits : 46 fichiers. Les 13 fichiers du SDK invite `crates/pumpkin-plugin-api-v0_2` sont repris d'upstream ; 33 fichiers resolus a la main, par domaine (WIT et SDK, hote plugin, explosions, mobs, joueur et entites, monde, outillage), puis des commits de portage.
+- Dependances : wasmtime 50.0.1 -> **51.0.0**, wit-bindgen 0.63 -> **0.64** (SDK invite et plugins), WASI p3 inchange (`0.3.0`). Un plugin (gapi-rs, modes) doit passer a wit-bindgen 0.64 en meme temps que le SDK : deux versions dans un meme plugin compilent, mais le `spawn_local` de 0.63 sous un export 0.64 peut paniquer.
+- Evenements (#4609) : un `event` est une ressource WIT (`get-<x>` / `set-<x>`), l'hote implemente `ToFromWasmEvent { to_wasm_event, from_wasm_event(data: Self::Wit), apply_wasm_event }`, et le coeur tire par valeur : `ev = fire_blocking(&server, ev)`, `ev = fire(&server, ev).await`.
+- Configuration : upstream lit `pumpkin.toml` par `toml-spanner` (#4395), plus par serde. `CombatMode` derive `toml_spanner::Toml` (variantes `modern` / `legacy_1_8`) et `PVPConfig.combat` a `#[toml(default)]`. Sans cela, `[pvp] combat = "legacy_1_8"` etait refuse et Arena / BedWars repassaient en combat moderne. Test : `pumpkin-config` `pvp_combat_is_read_through_toml_spanner` (lecture par `parse_configuration`, le chemin du serveur ; valeur inconnue : moderne et diagnostic).
+- Outillage : les tests bots des patchs 54 et 65 passent dans `tools/pumpkin-headless-client-bot/src/bot_tests/` (upstream a remplace `tools/pumpkin-tester`, #4480). `update.sh` ne refusionne plus la PR #3962. Le `Jenkinsfile` construit aussi `gaspezia-next`, qui ne pousse que `pumpkin:<sha>` (jamais `:gaspezia`).
+
+### Patchs abandonnes (couverts upstream), avec la preuve
+
+Chaque preuve est un `git grep` sur `upstream/master` @ `3a28fa8db`.
+
+| # | Preuve upstream | Tests du fork |
+|---|---|---|
+| 1 | `crates/pumpkin-plugin-api-v0_2/Cargo.toml:2` `name = "pumpkin-plugin-api-v0_2"` (#4606 `032332feb`, #4609 `2b573c1a0`) : meme crate, meme chemin. Le fork n'y garde que 2 lignes : reexport `FireworkExplosion, FireworkShape` (patch 5) et `EntityExplodeEvent` dans la section `by_ref` de `events/kinds.rs` (patch 23 : le record contient une `list`, wit-bindgen genere `set` par reference). | - |
+| 2 | #3466 (`2e5b41fc5`) : `confirm_teleport.rs:25` `Some(_) => return` (id perime ou inconnu ignore), `:26` `None if confirm_id.0 != player.teleport_id_count... => return`, kick seulement pour le dernier id deja confirme : la semantique du patch. | `classify_confirm` et son test retires avec la fonction ; upstream a `a_teleport_moves_the_view_once_confirmed_without_a_client_move`. |
+| 8 | #4160 (`6cabc0189`) : `wasm-host-v0_2/src/world.rs:3113` `from_wit_sound`, `:3117` `let index = sound as usize`, puis `Sound::slice().get(index)` (meme liste, meme ordre). | `wit_sound_maps_one_per_category` garde (adapte au `Result`) ; `sound_names_stay_unique_once_normalized` retire (table par nom supprimee). |
+| 9 | #4687 (`968a7f6be`) : `data_component.rs:337-343`, `CustomNameImpl::serialize` encode le composant (`encode_for_version(V_26_3)`). | `custom_name_keeps_its_styles_on_the_wire` garde : il passe sur le code upstream. |
+| 22 | `entity/falling.rs:235-236` : `world.cancelled_by_plugin(|| EntityChangeBlockEvent::new(..))` a l'atterrissage, bloc lache en objet si annule. | aucun |
+| 53 | `world/explosion.rs:112` « Vanilla scales by the doubled radius, not the power » : `* 7.0 * radius`, `radius = power * 2`. | `damage_amount_matches_vanilla_for_tnt_fireball_and_sheep` retire (il visait `vanilla_damage_amount`, supprimee). |
+
+Partiels ou gardes en double :
+- 51 (disparition des mobs) : upstream a les surcharges `remove_when_far_away` de `villager/mod.rs:1462`, `wandering_trader.rs:635`, `iron_golem.rs:203`, `snow_golem.rs:195`, `copper_golem.rs:396`, `axolotl.rs:433`, `ocelot.rs:184`, `nautilus/mod.rs:643`, et `nautilus_requires_custom_persistence` (`nautilus/mod.rs:409`). Le fork garde `despawn_decision` (et ses tests ; `check_despawn` n'a pas change upstream depuis `2285efe83`), `requires_custom_persistence` par defaut avec le raid actif, shulker et warden (absents upstream), et la WIT `mob.set/get-remove-when-far-away`. `passive/nautilus.rs` du fork est supprime (upstream : `passive/nautilus/mod.rs`). La suppression en Peaceful (`Mob.java:691`) est laissee a la boucle du monde d'upstream (#4639), qui la fait a la place du mob dans la liste, avant son tour : `check_despawn` du fork, appele pendant le tick du mob (donc pendant celui de sa monture pour un passager), ne la fait plus (test upstream `mounted_wither_ticks_in_peaceful_only_if_its_vehicle_goes_first`).
+- 54 (recentrage a la teleportation) : #4737 (`0a9ab1304`) recentre a la confirmation (`confirm_teleport.rs:21`, `chunker::update_position`). Le fork recentre aussi a l'envoi (`request_teleport`). Les deux restent (appel idempotent) jusqu'a ce que le test bot `teleport_recenter` tranche. Le test upstream `a_teleport_moves_the_view_once_confirmed_without_a_client_move` verifiait que la vue ne bouge PAS avant la confirmation : son assertion intermediaire attend maintenant la nouvelle zone (commentee « patch 54 »). Si le patch 54 est abandonne, rendre l'assertion d'upstream.
+
+### Patchs reecrits sur le nouveau systeme d'evenements
+
+| # | Travail |
+|---|---|
+| 6 | `events/dialog.rs` fusionne sans conflit ; recompile. |
+| 20 | `final-damage` et `health` : champs WIT fusionnes ; `from_wasm_event(data: Self::Wit)` de `EntityDamageEvent` et `EntityDamageByEntityEvent`. |
+| 23 | `blocks` et `owner-id` : `from_wasm_event` ; SDK `by_ref` (ci-dessus) ; explosion : la liste vient du `get_blocks_to_destroy` d'upstream (cache #4714, `Vec<BlockPos>` melange), `Explosion::blocks_to_destroy` la lit avant l'evenement et `explode(world, Option<Vec<BlockPos>>)` la recoit taillee par les plugins. |
+| 39 | `World::explosion_event` et `run_explosion` au `fire_blocking` par valeur. |
+
+### Autres reports a noter
+
+- 3, 26, 47 : appels `fire` / `fire_blocking` par valeur (le patch 47 garde l'envoi non attendu des evenements de descente, par clones).
+- 13 : le feu est pose apres le depot des objets, comme vanilla (`interactWithBlocks` puis `createFire`).
+- 15, 41, 44 : repris dans le `damage_entities` d'upstream (cache de blocs, `next_pass` par entite). Upstream inflige maintenant les degats meme sans exposition (formule vanilla, 1 au moins), comme le 1.8 du fork : l'exception 1.8 disparait. `calculate_exposure` lit le cache (`BlockAccessor`) et garde le parametre `legacy` (rangee des pieds).
+- 17 : la seconde suppression reste retiree, sur les nouveaux appels generes (`call_handle_task`, `call_on_unload`, `call_handle_generate_phase`).
+- 33 : le blocage a l'epee 1.8 s'applique avant `actually_hurt`, ou upstream a deplace armure, enchantements et absorption.
+- 34 : `Player::get_gravity` delegue a `LivingEntity::get_gravity` d'upstream (meme attribut `GRAVITY`).
+- 36 : le pas d'un projectile lance respecte `has_no_gravity` (upstream) dans les deux ordres, moderne et 1.8.
+- 21 : `leash_to` et `unleash` du coeur renvoient maintenant un booleen (#4647, laisses refaites) ; l'hote l'ignore (les fonctions WIT n'ont pas de resultat) : un evenement de laisse annule laisse la laisse en l'etat.
+- 28 : `fall_distance` est passe sur `Entity` en `f64` ; `is_critical` le prend en `f64`. `on_post_attack` recoit la victime (`EntityBase`) et le type de degats.
+- 51 : `axolotl.rs` et `ocelot.rs` gardent les surcharges d'upstream (la fusion avait garde les deux copies).
 
 ## CI du fork
 
+- Jenkins (job `Pumpkin`, multibranch) : construit `gaspezia` (image `pumpkin:<sha>` + `pumpkin:gaspezia`) et, depuis le 2026-12-07, `gaspezia-next` (image `pumpkin:<sha>` seule). Filtre de branches du job : `gaspezia|gaspezia-next`.
 - `rust.yml`, job `Run lints` : le runner hebergé tuait le job (exit 143, aucun pas en échec, vers 1 min 30) pendant clippy sur `pumpkin-core` (mémoire). Le job ajoute 8 Go de swap et limite `CARGO_BUILD_JOBS=2`. Diagnostic : SIGTERM sans message d'erreur, toujours au même endroit, reproductible sur run neuf.
 
 ## Journal des mises a jour
