@@ -273,6 +273,9 @@ pub async fn serve_java_connection(server: Arc<Server>, mut pending: PendingConn
                 // Unregister last: a login that waits for this player to disappear (see
                 // `receive_velocity_plugin_response`) must then read the final saved data.
                 server.remove_player(&player);
+                // Break the `Player <-> JavaClient` Arc cycle (the client holds the player since
+                // `Server::add_player`), or every disconnected player stays in memory.
+                player.client.clear_player();
             }
         }
     }
@@ -764,6 +767,8 @@ impl PumpkinServer {
                             error!("Failed to save player data on disconnect: {error}");
                         }
                         server.remove_player(&player);
+                        // Same `Player <-> BedrockClient` cycle as the sub-client path.
+                        client.clear_player();
                     }
                 }
             }

@@ -1,6 +1,7 @@
 mod embedded_stop;
 mod login_and_movement;
 mod peaceful_despawn;
+mod player_freed;
 mod rider_recenter;
 mod status_ping;
 mod teleport_recenter;
@@ -37,6 +38,8 @@ pub async fn run_bot_tests(
     teleport_recenter::run_teleport_recenter_test(server, addr, summary_lines).await?;
 
     rider_recenter::run_rider_recenter_test(server, addr, summary_lines).await?;
+
+    player_freed::run_player_freed_test(server, addr, summary_lines).await?;
 
     embedded_stop::run_embedded_stop_test(summary_lines).await?;
 
