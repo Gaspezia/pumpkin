@@ -67,15 +67,19 @@ pub async fn run_rider_recenter_test(
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
-    // Let the last `Rot` packets reach the server.
-    for _ in 0..10 {
-        server.tick();
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
     let expected = player.get_entity().chunk_pos.load();
     if expected == start {
         return Err("rider_recenter: the rider never left its starting chunk".into());
+    }
+
+    // Let the last `Rot` packets reach the server: poll instead of a fixed wait, a slow CI
+    // runner delivers them well after 100 ms.
+    for _ in 0..MAX_POLL_TICKS {
+        if player.watched_section.load().center == expected {
+            break;
+        }
+        server.tick();
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let watched = player.watched_section.load().center;
     if watched != expected {
