@@ -626,7 +626,7 @@ mod tests {
     }
 
     /// The server reads `pumpkin.toml` through `toml-spanner`, not serde: `[pvp] combat` must
-    /// be read there too, or Arena and BedWars silently fall back to modern combat.
+    /// be read there too, or Arena and `BedWars` silently fall back to modern combat.
     #[test]
     fn pvp_combat_is_read_through_toml_spanner() {
         use crate::CombatMode;
