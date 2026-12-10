@@ -36,6 +36,19 @@ pub async fn run_rider_recenter_test(
         return Err(format!("Could not find '{BOT_NAME}' in Overworld"));
     };
 
+    // `handle_rotation` drops every packet until the client reported "loaded": a slow runner
+    // would lose the first `Rot` packets and the rider would never recenter.
+    for _ in 0..MAX_POLL_TICKS {
+        if player.has_client_loaded() {
+            break;
+        }
+        server.tick();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    if !player.has_client_loaded() {
+        return Err(format!("'{BOT_NAME}' never reported its client as loaded"));
+    }
+
     let from = player.get_entity().pos.load();
     let sheep = SheepEntity::new(Entity::new(world.clone(), from, &EntityType::SHEEP));
     if !world.spawn_entity(sheep.clone()) {
