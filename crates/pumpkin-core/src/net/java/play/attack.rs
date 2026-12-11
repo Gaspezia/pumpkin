@@ -3,7 +3,7 @@ use super::*;
 
 impl JavaClient {
     pub fn handle_attack(&self, player: &Arc<Player>, attack: &SAttack, server: &Arc<Server>) {
-        if !player.has_client_loaded() {
+        if !player.has_client_loaded() || player.gamemode.load() == GameMode::Spectator {
             return;
         }
         player.update_last_action_time();
@@ -20,39 +20,12 @@ impl JavaClient {
         let Some(target) = target else {
             return;
         };
-        // TODO: vanilla `handleAttack` ignores spectators, targets outside the world border and
+        // TODO: vanilla `handleAttack` ignores targets outside the world border and
         // `PIERCING_WEAPON` main hands, and checks `isWithinAttackRange` (the weapon's
         // `ATTACK_RANGE`) with a 3.0 buffer.
         if !player.can_interact_with_entity(target.as_ref(), 1.0) {
             return;
         }
-        // Vanilla ignores the attacks of spectators (the legacy `Interact` packet path does too).
-        if player.gamemode.load() == GameMode::Spectator {
-            return;
-        }
-        // Gaspezia patch 67: since 1.21.11 a left click is this packet, not `Interact(Attack)`. Without
-        // this event a plugin never saw a left click on a non-living entity (hologram `interaction`).
-        // It is fired before the PvP switch, like the `Interact` path, so a lobby with PvP off still gets it.
-        let event = server.plugin_manager.fire_blocking(
-            server,
-            PlayerInteractEntityEvent::new(
-                player,
-                Arc::clone(&target),
-                ActionType::Attack,
-                None,
-                player_entity.is_sneaking(),
-            ),
-        );
-        if event.cancelled {
-            return;
-        }
-        let target = event.target;
-
-        let config = &server.advanced_config.pvp;
-        if !config.enabled {
-            return;
-        }
-
         if is_invalid_attack_target(player, target.as_ref()) {
             self.try_kick(&TextComponent::translate_cross(
                 translation::java::MULTIPLAYER_DISCONNECT_INVALID_ENTITY_ATTACKED,
@@ -65,6 +38,29 @@ impl JavaClient {
             );
             return;
         }
+        // Gaspezia patch 67: since 1.21.11 a left click is this packet, not `Interact(Attack)`. Without
+        // this event a plugin never saw a left click on a non-living entity (hologram `interaction`).
+        // It is fired before the PvP switch, like the `Interact` path, so a lobby with PvP off still gets it.
+        let event = server.plugin_manager.fire_blocking(
+            server,
+            PlayerInteractEntityEvent::new(
+                player,
+                target,
+                ActionType::Attack,
+                None,
+                player_entity.is_sneaking(),
+            ),
+        );
+        let config = &server.advanced_config.pvp;
+        // A listener may rewrite the action, swap the target or remove it: only a still valid attack goes on.
+        if event.cancelled || event.action != ActionType::Attack || !config.enabled {
+            return;
+        }
+        let target = event.target;
+        if target.get_entity().is_removed() || is_invalid_attack_target(player, target.as_ref()) {
+            return;
+        }
+        let player_target = world.get_player_by_id(target.get_entity().entity_id);
         if let Some(player_victim) = &player_target {
             if player_victim.living_entity.health.load() <= 0.0 {
                 return;
