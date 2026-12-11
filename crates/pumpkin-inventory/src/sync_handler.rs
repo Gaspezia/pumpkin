@@ -18,7 +18,7 @@
 //! and server stay in sync. If the client detects a desync, it can request a full
 //! resynchronization.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_protocol::{
@@ -44,8 +44,9 @@ use crate::screen_handler::{InventoryPlayer, ScreenHandlerBehaviour};
 pub struct SyncHandler {
     /// The player to synchronize inventory updates with.
     ///
-    /// None until `store_player` is called to attach a player.
-    player: Mutex<Option<Arc<dyn InventoryPlayer>>>,
+    /// None until `store_player` is called to attach a player. Weak: the player owns this
+    /// handler, so a strong reference would keep every disconnected player alive.
+    player: Mutex<Option<Weak<dyn InventoryPlayer>>>,
 }
 
 impl Default for SyncHandler {
@@ -66,11 +67,21 @@ impl SyncHandler {
     /// Stores the player to synchronize with.
     ///
     /// Must be called before any sync operations.
-    pub fn store_player(&self, player: Arc<dyn InventoryPlayer>) {
+    pub fn store_player<P: InventoryPlayer + 'static>(&self, player: &Arc<P>) {
+        let player: Weak<P> = Arc::downgrade(player);
         self.player
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .replace(player);
+    }
+
+    /// The attached player, if any and still alive.
+    fn player(&self) -> Option<Arc<dyn InventoryPlayer>> {
+        self.player
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(Weak::upgrade)
     }
 
     /// Sends a full container content update.
@@ -92,12 +103,7 @@ impl SyncHandler {
         properties: &[i32],
         next_revision: u32,
     ) {
-        if let Some(player) = self
-            .player
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some(player) = self.player() {
             player.enqueue_inventory_packet(
                 &CSetContainerContent::new(
                     VarInt(screen_handler.sync_id.into()),
@@ -141,12 +147,7 @@ impl SyncHandler {
         stack: &ItemStack,
         next_revision: u32,
     ) {
-        if let Some(player) = self
-            .player
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some(player) = self.player() {
             player.enqueue_slot_packet(
                 &CSetContainerSlot::new(
                     screen_handler.sync_id as i8,
@@ -167,12 +168,7 @@ impl SyncHandler {
     /// # Arguments
     /// - `stack` - The new cursor item
     pub fn update_cursor_stack(&self, stack: &ItemStack) {
-        if let Some(player) = self
-            .player
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some(player) = self.player() {
             player.enqueue_cursor_packet(&CSetCursorItem::new(&ItemStackSerializer::from(
                 stack.clone(),
             )));
@@ -193,12 +189,7 @@ impl SyncHandler {
         property: i32,
         value: i32,
     ) {
-        if let Some(player) = self
-            .player
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some(player) = self.player() {
             player.enqueue_property_packet(
                 &CSetContainerProperty::new(
                     VarInt(screen_handler.sync_id.into()),

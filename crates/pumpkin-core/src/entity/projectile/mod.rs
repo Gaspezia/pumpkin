@@ -78,7 +78,7 @@ impl ThrownItemEntity {
         if is_legacy(owner) {
             owner_pos += projectile_legacy::launch_offset(owner.yaw.load());
         } else {
-            owner_pos.y -= 0.1;
+            owner_pos.y -= f64::from(0.1f32);
         }
         entity.set_pos(owner_pos);
         Self::owned(entity, owner, gravity)
@@ -89,15 +89,13 @@ impl ThrownItemEntity {
     pub fn owned(entity: Entity, owner: &Entity, gravity: f64) -> Self {
         // Every shot goes through here (pearls, snowballs, fireballs, potions...); the arrow
         // and the trident fire their own. The entity is not spawned yet, so `cancelled` is not read.
-        let mut launch_event =
+        let launch_event =
             crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent::new(
                 entity.entity_id,
                 Some(owner.entity_id),
             );
         if let Some(server) = entity.world.load().server.upgrade() {
-            server
-                .plugin_manager
-                .fire_blocking(&server, &mut launch_event);
+            server.plugin_manager.fire_blocking(&server, launch_event);
         }
         Self {
             entity,
@@ -171,6 +169,11 @@ impl ThrownItemEntity {
 
         // 1.8 moves with the speed it has, then applies drag and gravity after the move.
         let legacy = is_legacy(entity);
+        let gravity = if entity.has_no_gravity() {
+            0.0
+        } else {
+            self.get_gravity()
+        };
         let inertia = if entity.touching_water.load(Ordering::Relaxed) {
             WATER_INERTIA
         } else {
@@ -178,7 +181,7 @@ impl ThrownItemEntity {
         };
         let mut velocity = entity.velocity.load();
         if !legacy {
-            velocity.y -= self.get_gravity();
+            velocity.y -= gravity;
             velocity = velocity * inertia;
             entity.velocity.store(velocity);
         }
@@ -200,7 +203,7 @@ impl ThrownItemEntity {
                 velocity.y * inertia,
                 velocity.z * inertia,
             );
-            velocity.y -= self.get_gravity();
+            velocity.y -= gravity;
             entity.velocity.store(velocity);
         }
 
@@ -254,8 +257,8 @@ fn handle_first_tick_bubble_column(projectile: &dyn EntityBase, world: &World) {
     }
 }
 
-const WATER_INERTIA: f64 = 0.8;
-const AIR_INERTIA: f64 = 0.99;
+const WATER_INERTIA: f64 = 0.8f32 as f64;
+const AIR_INERTIA: f64 = 0.99f32 as f64;
 
 /// What became of a hit handed to [`hit_target_or_deflect_self`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

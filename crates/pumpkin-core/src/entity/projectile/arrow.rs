@@ -13,7 +13,10 @@ use crate::{
 };
 use bytes::BufMut;
 use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::PotionDurationScaleImpl;
+use pumpkin_data::data_component_impl::{
+    PotionContentsImpl, PotionDurationScaleImpl, StatusEffectInstance,
+};
+use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -22,6 +25,7 @@ use pumpkin_protocol::java::client::play::{CGameEvent, GameEvent, Metadata};
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::version::JavaMinecraftVersion;
+use std::borrow::Cow;
 
 /// Represents the pickup rules for arrows
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,15 +115,13 @@ impl ArrowEntity {
             owner_pos.y -= 0.1;
         }
         entity.set_pos(owner_pos);
-        let mut launch_event =
+        let launch_event =
             crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent::new(
                 entity.entity_id,
                 Some(shooter.entity_id),
             );
         if let Some(server) = entity.world.load().server.upgrade() {
-            server
-                .plugin_manager
-                .fire_blocking(&server, &mut launch_event);
+            server.plugin_manager.fire_blocking(&server, launch_event);
         }
 
         Self {
@@ -183,9 +185,9 @@ impl ArrowEntity {
     }
 
     fn write_item_stack_nbt(item_stack: &ItemStack, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
-        let mut item = pumpkin_nbt::compound::NbtCompound::new();
-        item_stack.copy_with_count(1).write_item_stack(&mut item);
-        nbt.put_compound("item", item);
+        if let Some(item) = item_stack.copy_with_count(1).to_nbt() {
+            nbt.put_compound("item", item);
+        }
     }
 
     fn read_item_stack_nbt(nbt: &pumpkin_nbt::compound::NbtCompound) -> Option<ItemStack> {
@@ -361,6 +363,32 @@ impl ArrowEntity {
         self.base_damage.store(damage.to_bits(), Ordering::Relaxed);
     }
 
+    /// Vanilla `Arrow.addEffect`: adds a custom effect to the arrow's potion contents.
+    pub fn add_effect(&self, effect: &'static StatusEffect, duration: i32) {
+        let mut item_stack = self
+            .item_stack
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut contents = item_stack
+            .get_data_component::<PotionContentsImpl>()
+            .cloned()
+            .unwrap_or(PotionContentsImpl {
+                potion_id: None,
+                custom_color: None,
+                custom_effects: Vec::new(),
+                custom_name: None,
+            });
+        contents.custom_effects.push(StatusEffectInstance {
+            effect_id: Cow::Borrowed(effect.minecraft_name),
+            amplifier: 0,
+            duration,
+            ambient: false,
+            show_particles: true,
+            show_icon: true,
+        });
+        item_stack.set_data_component(contents);
+    }
+
     pub fn set_flame(&self, flame: bool) {
         if flame {
             self.entity.set_on_fire_for(Self::FLAME_SECONDS);
@@ -531,14 +559,13 @@ impl EntityBase for ArrowEntity {
                 ..
             } => (hit_pos, Some(entity.get_entity().entity_id)),
         };
-        let mut hit_event =
-            crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
-                self.entity.entity_id,
-                hit_pos,
-                hit_entity,
-            );
+        let hit_event = crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
+            self.entity.entity_id,
+            hit_pos,
+            hit_entity,
+        );
         if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut hit_event);
+            server.plugin_manager.fire_blocking(&server, hit_event);
         }
 
         match hit {
@@ -585,10 +612,19 @@ impl EntityBase for ArrowEntity {
                 player_arc,
                 self.entity.entity_id,
             );
-            server.plugin_manager.fire_blocking(&server, &mut event);
+            event = server.plugin_manager.fire_blocking(&server, event);
             if event.cancelled {
                 return;
             }
+        }
+
+        // Pickup callbacks may teleport or respawn the player.
+        if player.living_entity.health.load() <= 0.0
+            || player.is_spectator()
+            || player.world().uuid != self.entity.world.load().uuid
+            || !crate::world::pickup_area(player).intersects(&self.entity.bounding_box.load())
+        {
+            return;
         }
 
         // Try to insert an arrow into the player's inventory
@@ -735,15 +771,19 @@ impl ArrowEntity {
         let scale = item_stack
             .get_data_component::<PotionDurationScaleImpl>()
             .map_or(1.0, |component| component.scale);
+        let world = living.entity.world.load();
+        let owner = self.owner.get(&world);
+        let source: &dyn EntityBase = owner.as_deref().unwrap_or(self);
         crate::item::potion::PotionContents::apply_effects_to(
             living,
             crate::item::potion::PotionContents::read_potion_effects(&item_stack),
             scale,
             crate::item::potion::PotionApplicationSource::Arrow,
             None,
+            Some(source),
         );
         if self.entity.entity_type.id == EntityType::SPECTRAL_ARROW.id {
-            living.add_effect(Self::spectral_glowing_effect());
+            living.add_effect_with_source(Self::spectral_glowing_effect(), Some(source));
         }
     }
 

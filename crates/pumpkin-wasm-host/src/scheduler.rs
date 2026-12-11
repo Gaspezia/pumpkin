@@ -51,8 +51,8 @@ fn run_task(server: &Arc<Server>, task: &ScheduledTask) {
                                 guest.with(|mut store| store.data_mut().add(server_clone))?;
                             // The handle is passed as `own`: the guest frees it. Deleting it again
                             // here would destroy whatever resource reused the slot meanwhile.
-                            guest
-                                .call(instance.func_handle_task(), (handler_id, server_resource))
+                            instance
+                                .call_handle_task(&mut guest, handler_id, server_resource)
                                 .await
                         }
                         #[cfg(not(feature = "v0_2"))]

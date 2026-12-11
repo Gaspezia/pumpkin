@@ -19,6 +19,7 @@ use rand::RngExt;
 use super::ageable_water_creature::AgeableWaterCreature;
 use crate::entity::ageable::{AgeableData, AgeableMob};
 use crate::entity::custom_sound::CustomSound;
+use crate::entity::mob::spawn::SpawnRuleLevel;
 use crate::world::World;
 
 use crate::entity::ai::behavior::fleeing::{self, Flee};
@@ -247,20 +248,12 @@ impl Mob for DolphinEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .item_count;
-        if !living.pickup(item.get_entity(), u32::from(count)) {
+        // The count the pickup event approved. an item merged in meanwhile stays on the ground.
+        let Some(taken) = living.pick_up_from(item, count, |ground| ground.split(count)) else {
             return;
-        }
-        living.on_item_pickup(item);
-        let taken = std::mem::replace(
-            &mut *item
-                .get_item_stack()
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            ItemStack::EMPTY.clone(),
-        );
+        };
         self.mob_entity
             .set_item_slot_and_drop_when_killed(&EquipmentSlot::MAIN_HAND, taken);
-        item.get_entity().remove();
     }
 
     fn on_attack(&self, _target: &dyn EntityBase) {
@@ -274,8 +267,8 @@ impl Mob for DolphinEntity {
         Some(self)
     }
 
-    fn check_spawn_obstruction(&self, world: &World) -> bool {
-        self.water_creature_spawn_obstruction(world)
+    fn check_spawn_obstruction(&self, level: &dyn SpawnRuleLevel) -> bool {
+        self.water_creature_spawn_obstruction(level)
     }
 
     fn get_base_experience_reward(&self) -> u32 {
@@ -427,8 +420,7 @@ impl Mob for DolphinEntity {
             return true;
         }
 
-        self.mob_entity
-            .mob_interact(player, item_stack, self.can_be_leashed())
+        false
     }
 }
 

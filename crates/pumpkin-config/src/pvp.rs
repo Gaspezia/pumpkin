@@ -1,14 +1,18 @@
 use serde::{Deserialize, Serialize};
 
 /// Combat rules used for melee, knockback and sprinting.
-#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq, toml_spanner::Toml,
+)]
 pub enum CombatMode {
     /// Current vanilla rules (attack cooldown, modern knockback).
     #[default]
     #[serde(rename = "modern")]
+    #[toml(rename = "modern")]
     Modern,
     /// Minecraft 1.8 combat: no attack cooldown, 1.8 damage table and knockback.
     #[serde(rename = "legacy_1_8")]
+    #[toml(rename = "legacy_1_8")]
     Legacy1_8,
 }
 
@@ -23,20 +27,27 @@ impl CombatMode {
 /// Configuration for player-versus-player mechanics.
 ///
 /// Controls whether PVP is enabled, combat effects, and player protections.
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, toml_spanner::Toml)]
 #[serde(default)]
+#[toml(ignore_unknown_fields, recoverable)]
 pub struct PVPConfig {
     /// Whether PVP is enabled on the server.
+    #[toml(default = Self::default().enabled)]
     pub enabled: bool,
     /// Whether to show the red hurt animation and FOV bobbing when hit.
+    #[toml(default = Self::default().hurt_animation)]
     pub hurt_animation: bool,
     /// Whether players in creative mode are protected from PVP.
+    #[toml(default = Self::default().protect_creative)]
     pub protect_creative: bool,
     /// Whether knockback from attacks is applied.
+    #[toml(default = Self::default().knockback)]
     pub knockback: bool,
     /// Whether players swing their hand when attacking.
+    #[toml(default = Self::default().swing)]
     pub swing: bool,
     /// Combat ruleset: `"modern"` (default) or `"legacy_1_8"`.
+    #[toml(default = Self::default().combat)]
     pub combat: CombatMode,
 }
 

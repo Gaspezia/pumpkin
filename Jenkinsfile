@@ -1,6 +1,7 @@
-// Build de l'image de base Pumpkin (fork Gaspezia). Seule la branche `gaspezia` porte ce fichier.
+// Build de l'image de base Pumpkin (fork Gaspezia). Branches construites : `gaspezia` et `gaspezia-next`.
 //   rust   : cargo build --release -p pumpkin --features plugin-v0_2
-//   kaniko : image runtime (gaspezia/Dockerfile) -> docker-private-mc/pumpkin:<sha complet> + :gaspezia
+//   kaniko : image runtime (gaspezia/Dockerfile) -> docker-private-mc/pumpkin:<sha complet>
+//            + :gaspezia pour la branche `gaspezia` seulement (`gaspezia-next` ne pousse que le sha)
 // Si le build manque de memoire : gaspezia/build-local.sh (a noter dans le journal du pilote).
 pipeline {
   agent {
@@ -35,8 +36,10 @@ spec:
       tty: true
       resources:
         # Mesure 2026-11-10 : lien final (LTO fat) = 9,9 Go de RSS pour un seul processus. A 8Gi : OOMKilled (builds #2 a #4).
-        requests: { cpu: "2", memory: "8Gi", ephemeral-storage: "10Gi" }
-        limits:   { cpu: "4", memory: "12Gi", ephemeral-storage: "16Gi" }
+        # 2026-12-07 : apres la MAJ upstream le lien monte a 13,1 Go (OOMKilled a 12Gi). requests = limits (QoS garanti) :
+        # la memoire est reservee, aucun pod voisin n'est tue.
+        requests: { cpu: "2", memory: "15Gi", ephemeral-storage: "10Gi" }
+        limits:   { cpu: "4", memory: "15Gi", ephemeral-storage: "16Gi" }
     - name: kaniko
       image: gcr.io/kaniko-project/executor:debug
       command: ["/busybox/cat"]
@@ -65,7 +68,7 @@ spec:
 
   stages {
     stage('Compiler') {
-      when { branch 'gaspezia' }
+      when { anyOf { branch 'gaspezia'; branch 'gaspezia-next' } }
       steps {
         container('rust') {
           sh 'cargo build --release -p pumpkin --features plugin-v0_2'
@@ -74,20 +77,20 @@ spec:
     }
 
     stage('Image (Kaniko)') {
-      when { branch 'gaspezia' }
+      when { anyOf { branch 'gaspezia'; branch 'gaspezia-next' } }
       steps {
         script {
           env.GIT_SHA = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
           env.IMAGE_SHA    = "${DOCKER_REGISTRY}/pumpkin:${env.GIT_SHA}"
-          env.IMAGE_STABLE = "${DOCKER_REGISTRY}/pumpkin:gaspezia"
+          // `:gaspezia` is what the runtime images build on: only the `gaspezia` branch may move it.
+          def stable = (env.BRANCH_NAME == 'gaspezia') ? "--destination ${DOCKER_REGISTRY}/pumpkin:gaspezia" : ''
           sh 'rm -rf build-context && mkdir build-context && cp target/release/pumpkin gaspezia/Dockerfile build-context/'
           container('kaniko') {
             sh """
               /kaniko/executor \\
                 --context dir://\$(pwd)/build-context \\
                 --dockerfile build-context/Dockerfile \\
-                --destination ${env.IMAGE_SHA} \\
-                --destination ${env.IMAGE_STABLE}
+                --destination ${env.IMAGE_SHA} ${stable}
             """
           }
         }

@@ -148,7 +148,7 @@ pub fn enchantment_damage(sharpness: i32, smite_vs_undead: i32, bane_vs_arthropo
     reason = "one flag per 1.8 condition, read at the call site"
 )]
 pub const fn is_critical(
-    fall_distance: f32,
+    fall_distance: f64,
     on_ground: bool,
     on_climbable: bool,
     in_water: bool,
