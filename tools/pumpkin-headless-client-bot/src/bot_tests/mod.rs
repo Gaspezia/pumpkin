@@ -1,3 +1,4 @@
+mod attack_event;
 mod embedded_stop;
 mod login_and_movement;
 mod peaceful_despawn;
@@ -36,6 +37,8 @@ pub async fn run_bot_tests(
     drop(bot2);
 
     teleport_recenter::run_teleport_recenter_test(server, addr, summary_lines).await?;
+
+    attack_event::run_attack_event_test(server, addr, summary_lines).await?;
 
     rider_recenter::run_rider_recenter_test(server, addr, summary_lines).await?;
 

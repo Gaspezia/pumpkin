@@ -11,11 +11,6 @@ impl JavaClient {
         let player_entity = &player.get_entity();
         let world = player_entity.world.load_full();
 
-        let config = &server.advanced_config.pvp;
-        if !config.enabled {
-            return;
-        }
-
         let player_target = world.get_player_by_id(entity_id.0);
         let target: Option<Arc<dyn EntityBase>> = player_target
             .as_ref()
@@ -31,6 +26,33 @@ impl JavaClient {
         if !player.can_interact_with_entity(target.as_ref(), 1.0) {
             return;
         }
+        // Vanilla ignores the attacks of spectators (the legacy `Interact` packet path does too).
+        if player.gamemode.load() == GameMode::Spectator {
+            return;
+        }
+        // Gaspezia patch 67: since 1.21.11 a left click is this packet, not `Interact(Attack)`. Without
+        // this event a plugin never saw a left click on a non-living entity (hologram `interaction`).
+        // It is fired before the PvP switch, like the `Interact` path, so a lobby with PvP off still gets it.
+        let event = server.plugin_manager.fire_blocking(
+            server,
+            PlayerInteractEntityEvent::new(
+                player,
+                Arc::clone(&target),
+                ActionType::Attack,
+                None,
+                player_entity.is_sneaking(),
+            ),
+        );
+        if event.cancelled {
+            return;
+        }
+        let target = event.target;
+
+        let config = &server.advanced_config.pvp;
+        if !config.enabled {
+            return;
+        }
+
         if is_invalid_attack_target(player, target.as_ref()) {
             self.try_kick(&TextComponent::translate_cross(
                 translation::java::MULTIPLAYER_DISCONNECT_INVALID_ENTITY_ATTACKED,
