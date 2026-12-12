@@ -1710,6 +1710,19 @@ pub(super) const fn from_wasm_click_type(click_type: pumpkin::plugin::gui::Click
     }
 }
 
+pub(super) fn consume_item_stack_resource(
+    state: &mut PluginHostState,
+    item: &Resource<pumpkin::plugin::item_stack::ItemStack>,
+) -> pumpkin_data::item_stack::ItemStack {
+    let mutex = state
+        .resource_table
+        .delete::<Arc<tokio::sync::Mutex<pumpkin_data::item_stack::ItemStack>>>(Resource::new_own(
+            item.rep(),
+        ))
+        .expect("invalid item stack resource handle");
+    mutex.try_lock().expect("lock item stack").clone()
+}
+
 pub(super) fn consume_player(
     state: &mut PluginHostState,
     player: &Resource<pumpkin::plugin::player::Player>,

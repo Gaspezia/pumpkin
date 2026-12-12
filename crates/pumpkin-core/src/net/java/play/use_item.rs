@@ -25,16 +25,6 @@ impl JavaClient {
 
         let mut item_in_hand = inventory.get_stack_in_hand(hand);
 
-        let mut consume_event =
-            crate::plugin::api::events::player::player_item_consume::PlayerItemConsumeEvent::new(
-                player.clone(),
-                item_in_hand.item.registry_key.to_string(),
-            );
-        consume_event = server.plugin_manager.fire_blocking(server, consume_event);
-        if consume_event.cancelled {
-            return;
-        }
-
         let (item_id, _item) = (item_in_hand.item.id, item_in_hand.item);
         player.increment_stat(StatisticCategory::Used, item_id as i32, 1);
 
