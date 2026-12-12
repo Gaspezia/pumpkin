@@ -101,6 +101,7 @@ impl EntityBase for LingeringPotionEntity {
         self
     }
 
+    #[allow(clippy::too_many_lines)]
     fn on_hit(&self, hit: crate::entity::projectile::ProjectileHit) {
         let world = self.get_entity().world.load();
         let hit_pos = hit.hit_pos();
@@ -183,6 +184,7 @@ impl EntityBase for LingeringPotionEntity {
             chunk_pos,
             &CWorldEvent::new(event_id, block_pos, color, false),
         );
+        super::splash_potion::play_break_sound(self.get_entity(), &world, has_instant, block_pos);
 
         // Spawn and configure an `AreaEffectCloud` entity
         extinguish_fire_if_water_potion(&world, hit_pos, &stack);

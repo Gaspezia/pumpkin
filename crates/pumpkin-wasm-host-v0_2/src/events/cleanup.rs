@@ -512,6 +512,9 @@ impl CleanupEvent for wit_event::EntityTransformEvent {
 impl CleanupEvent for wit_event::PlayerItemConsumeEvent {
     fn cleanup_event(&self, state: &mut PluginHostState) {
         cleanup_player(state, &self.player);
+        if let Some(res) = &self.replacement {
+            cleanup_item_stack(state, res);
+        }
     }
 }
 

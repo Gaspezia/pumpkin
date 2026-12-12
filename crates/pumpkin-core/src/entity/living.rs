@@ -5125,30 +5125,70 @@ impl EntityBase for LivingEntity {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
             if let Some(item) = item_in_use.as_ref() {
-                // Consume item
-                self.consume_food_and_effects(caller, item);
+                // The event fires at the END of the consumption (vanilla `completeUsingItem`),
+                // before any effect, with the use remainder as its replacement.
+                let creative = caller
+                    .get_player()
+                    .is_some_and(|p| p.gamemode.load() == GameMode::Creative);
+                let mut replacement = if creative {
+                    ItemStack::EMPTY.clone()
+                } else {
+                    item.get_data_component::<UseRemainderImpl>()
+                        .and_then(|use_remainder| use_remainder.remainder.clone())
+                        .unwrap_or_else(|| ItemStack::EMPTY.clone())
+                };
+                let mut consume_cancelled = false;
+                if let Some(player) = caller.get_player()
+                    && let Some(server) = player.world().server.upgrade()
+                    && let Some(player_arc) =
+                        player.world().get_player_by_uuid(player.gameprofile.id)
+                {
+                    let mut consume_event =
+                        crate::plugin::api::events::player::player_item_consume::PlayerItemConsumeEvent::new(
+                            player_arc,
+                            item.item.registry_key.to_string(),
+                            Some(replacement.clone()),
+                        );
+                    consume_event = server.plugin_manager.fire_blocking(&server, consume_event);
+                    if consume_event.cancelled {
+                        // Nothing is consumed: no effect, the item stays where it is.
+                        consume_cancelled = true;
+                    }
+                    if let Some(chosen) = consume_event.replacement {
+                        replacement = chosen;
+                    }
+                }
 
-                if let Some(player) = caller.get_player() {
+                // Consume item
+                if !consume_cancelled {
+                    self.consume_food_and_effects(caller, item);
+                }
+
+                if let Some(player) = caller.get_player().filter(|_| !consume_cancelled) {
                     player.trigger_advancement(
                         crate::entity::player::advancement::trigger::AdvancementTrigger::ConsumeItem {
                             item_id: format!("minecraft:{}", item.item.registry_key),
                         },
                     );
 
-                    // Vanilla `ItemStack.finishUsingItem`: consume one, then apply `use_remainder`.
-                    let finish_using = |stack: ItemStack| {
-                        Self::apply_use_remainder(
-                            item,
-                            stack,
-                            player.gamemode.load() == GameMode::Creative,
-                            |mut extra| {
-                                if !player.inventory.insert_stack_anywhere(&mut extra)
-                                    && !extra.is_empty()
-                                {
-                                    player.drop_item(extra);
-                                }
-                            },
-                        )
+                    // Vanilla `ItemStack.finishUsingItem`: consume one; the replacement takes the
+                    // place of the last item, or goes to the inventory when some are left.
+                    let finish_using = |mut stack: ItemStack| {
+                        if !creative {
+                            stack.decrement(1);
+                        }
+                        if stack.is_empty() {
+                            return replacement.clone();
+                        }
+                        if !creative && !replacement.is_empty() {
+                            let mut extra = replacement.clone();
+                            if !player.inventory.insert_stack_anywhere(&mut extra)
+                                && !extra.is_empty()
+                            {
+                                player.drop_item(extra);
+                            }
+                        }
+                        stack
                     };
 
                     // Prefer modifying the exact stack that matches the consumed item:

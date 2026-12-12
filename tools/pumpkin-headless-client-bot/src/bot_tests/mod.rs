@@ -1,3 +1,4 @@
+mod arena_recette;
 mod attack_event;
 mod embedded_stop;
 mod login_and_movement;
@@ -46,6 +47,8 @@ pub async fn run_bot_tests(
     rider_recenter::run_rider_recenter_test(server, addr, summary_lines).await?;
 
     player_freed::run_player_freed_test(server, addr, summary_lines).await?;
+
+    arena_recette::run_arena_recette_tests(server, addr, summary_lines).await?;
 
     embedded_stop::run_embedded_stop_test(summary_lines).await?;
 

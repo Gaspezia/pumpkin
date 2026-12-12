@@ -130,6 +130,14 @@ interface server {
         hard,
     }
 
+    /// Combat ruleset of the server.
+    enum combat-mode {
+        /// Modern combat: attack cooldown, shield, current weapon stats.
+        modern,
+        /// 1.8 combat: no attack cooldown, sword blocking, 1.8 knockback and damage.
+        legacy-1-8,
+    }
+
     /// Represents the three main Minecraft dimensions.
     enum dimension {
         overworld,
@@ -200,6 +208,14 @@ interface server {
 
         /// Sets the difficulty level of the server and broadcasts the change to all worlds.
         set-difficulty: async func(difficulty: difficulty);
+
+        /// Returns the combat ruleset the server currently runs (`/combat`, `[pvp] combat`).
+        get-combat-mode: func() -> combat-mode;
+
+        /// Switches the combat ruleset of the WHOLE server while it runs (every world, every online
+        /// player: attack cooldown attributes and sword components follow at once). Not persisted:
+        /// the server starts again from its configuration.
+        set-combat-mode: async func(mode: combat-mode);
 
         /// Returns whether the server's difficulty is locked.
         is-difficulty-locked: func() -> bool;

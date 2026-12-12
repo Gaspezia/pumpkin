@@ -999,17 +999,31 @@ impl ToFromWasmEvent
             .add(self.player.clone())
             .expect("failed to add player resource");
 
+        // `none` is an empty remainder.
+        let replacement = self.replacement.as_ref().and_then(|stack| {
+            (!stack.is_empty()).then(|| {
+                state
+                    .add(Arc::new(Mutex::new(stack.clone())))
+                    .expect("failed to add item stack resource")
+            })
+        });
         Self::Wit {
             player,
             item_name: self.item_name.clone(),
             cancelled: self.cancelled,
+            replacement,
         }
     }
 
     fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
+        let replacement = Some(data.replacement.map_or_else(
+            || pumpkin_data::item_stack::ItemStack::EMPTY.clone(),
+            |res| super::consume_item_stack_resource(state, &res),
+        ));
         Self {
             player: consume_player(state, &data.player),
             item_name: data.item_name,
+            replacement,
             cancelled: data.cancelled,
         }
     }

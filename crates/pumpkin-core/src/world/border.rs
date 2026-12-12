@@ -90,17 +90,31 @@ impl Worldborder {
         Some(((-past_safe_zone * f64::from(self.damage_per_block)).floor() as f32).max(1.0))
     }
 
-    pub fn init_client(&self, client: &JavaClient) {
-        if let Ok(data) = client.serialize_packet(&CInitializeWorldBorder::new(
+    /// Wire value of a transition length. The client counts the lerp in game ticks
+    /// (`MovingBorderExtent.update` removes one per tick, 26.x), not in milliseconds: sending the
+    /// milliseconds made the client draw a 30 s shrink over 25 minutes.
+    #[must_use]
+    pub const fn lerp_ticks(ms: i64) -> i64 {
+        if ms <= 0 { 0 } else { (ms + 49) / 50 }
+    }
+
+    /// The packet a joining client gets (vanilla `ClientboundInitializeBorderPacket(border)`).
+    #[must_use]
+    pub fn initialize_packet(&self) -> CInitializeWorldBorder {
+        CInitializeWorldBorder::new(
             self.center_x,
             self.center_z,
             self.diameter(),
             self.new_diameter,
-            self.lerp_remaining_ms().into(),
+            Self::lerp_ticks(self.lerp_remaining_ms()).into(),
             self.portal_teleport_boundary.into(),
             self.warning_blocks.into(),
             self.warning_time.into(),
-        )) {
+        )
+    }
+
+    pub fn init_client(&self, client: &JavaClient) {
+        if let Ok(data) = client.serialize_packet(&self.initialize_packet()) {
             client.try_enqueue_packet(data);
         }
     }
@@ -110,6 +124,16 @@ impl Worldborder {
         self.center_z = z;
 
         world.broadcast_packet_all(&CSetBorderCenter::new(self.center_x, self.center_z));
+    }
+
+    /// The packet announcing a transition of `speed` milliseconds from `old_diameter` to `new_diameter`.
+    #[must_use]
+    pub fn lerp_packet(&self, speed: i64) -> CSetBorderLerpSize {
+        CSetBorderLerpSize::new(
+            self.old_diameter,
+            self.new_diameter,
+            Self::lerp_ticks(speed).into(),
+        )
     }
 
     pub fn set_diameter(&mut self, world: &World, diameter: f64, speed: Option<i64>) {
@@ -126,11 +150,7 @@ impl Worldborder {
 
         match speed {
             Some(speed) => {
-                world.broadcast_packet_all(&CSetBorderLerpSize::new(
-                    self.old_diameter,
-                    self.new_diameter,
-                    speed.into(),
-                ));
+                world.broadcast_packet_all(&self.lerp_packet(speed));
             }
             None => {
                 world.broadcast_packet_all(&CSetBorderSize::new(self.new_diameter));
@@ -389,5 +409,28 @@ mod tests {
         assert!(border.is_within_bounds_aabb(&inside));
         assert!(!border.is_within_bounds_aabb(&crossing_max));
         assert!(!border.is_within_bounds_aabb(&outside_min));
+    }
+
+    /// The client counts a transition in game ticks (`MovingBorderExtent.update` removes one per
+    /// tick). The packets used to carry the milliseconds: a 30 s shrink took 25 minutes on screen.
+    #[test]
+    fn a_transition_goes_to_the_client_in_ticks_not_milliseconds() {
+        let mut border = centered_border(100.0);
+        border.old_diameter = 100.0;
+        border.new_diameter = 50.0;
+        border.speed = 30_000;
+        border.lerp_start = Some(std::time::Instant::now());
+
+        // 30 s = 600 ticks.
+        assert_eq!(border.lerp_packet(30_000).speed.0, 600);
+        // A joining client gets the remaining ticks, not the remaining milliseconds.
+        let remaining = border.initialize_packet().speed.0;
+        assert!((590..=600).contains(&remaining), "remaining = {remaining}");
+        // Not a whole number of ticks: the client must not finish early.
+        assert_eq!(Worldborder::lerp_ticks(51), 2);
+        assert_eq!(Worldborder::lerp_ticks(0), 0);
+        // Without a transition a joining client gets 0.
+        border.lerp_start = None;
+        assert_eq!(border.initialize_packet().speed.0, 0);
     }
 }

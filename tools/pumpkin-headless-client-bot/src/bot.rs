@@ -42,6 +42,9 @@ pub struct HeadlessBot {
     pub position: Vector3<f64>,
     pub yaw: f32,
     pub pitch: f32,
+    /// Play packets read while joining, as (id, payload), so a test can inspect what the server
+    /// sent on arrival (world border, ...).
+    pub join_packets: Vec<(i32, bytes::Bytes)>,
 }
 
 impl HeadlessBot {
@@ -85,6 +88,7 @@ impl HeadlessBot {
             position: Vector3::new(0.0, 0.0, 0.0),
             yaw: 0.0,
             pitch: 0.0,
+            join_packets: Vec::new(),
         };
 
         // 1. Handshake -> Login
@@ -148,6 +152,7 @@ impl HeadlessBot {
 
         while !(saw_play_login && saw_initial_pos) {
             let pkt = bot.next_packet().await?;
+            bot.join_packets.push((pkt.id, pkt.payload.clone()));
             if pkt.id == play_login_id {
                 saw_play_login = true;
             } else if pkt.id == player_pos_id {

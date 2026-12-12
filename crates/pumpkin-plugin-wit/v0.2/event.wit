@@ -1041,10 +1041,17 @@ interface event {
         cancelled: bool
     }
 
+    /// Fires when a player FINISHES consuming an item (end of the drink or the meal), not when
+    /// the right click starts it. Cancelling it consumes nothing.
     record player-item-consume-event {
         player: player,
         item-name: string,
-        cancelled: bool
+        cancelled: bool,
+        /// The item that takes the place of the consumed one: vanilla's remainder (empty bottle,
+        /// bowl...) or `none`. Set it to `none` for no remainder, or to another stack. When some
+        /// items are left in the stack, the replacement goes to the inventory instead
+        /// (Bukkit `setReplacement`).
+        replacement: option<item-stack>
     }
 
     record player-item-damage-event {
