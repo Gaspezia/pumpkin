@@ -5902,6 +5902,29 @@ impl Entity {
         self.add_passenger_with_force(vehicle, passenger, true)
     }
 
+    /// Mounts `passenger` on `vehicle` for a plugin call (`add-passenger` of the WASM hosts).
+    ///
+    /// Bukkit's `Entity.addPassenger` is `startRiding(vehicle, true)`: the plugin's mount is
+    /// forced and skips `canRide` / `canAddPassenger`. Without it, a mob (one seat) refuses every
+    /// passenger after the first, which breaks plugins that hang a model's bones (displays) and a
+    /// rider on one carrier. Mount events stay cancellable. A refusal is logged, never silent.
+    pub fn add_passenger_for_plugin(
+        &self,
+        vehicle: Arc<dyn EntityBase>,
+        passenger: Arc<dyn EntityBase>,
+    ) -> bool {
+        let passenger_id = passenger.get_entity().entity_id;
+        let mounted = self.add_passenger_with_force(vehicle, passenger, true);
+        if !mounted {
+            tracing::warn!(
+                "plugin add-passenger refused: entity {passenger_id} could not ride entity {} \
+                 (mount event cancelled, already riding it, or leash kept)",
+                self.entity_id
+            );
+        }
+        mounted
+    }
+
     #[expect(
         clippy::needless_pass_by_value,
         clippy::too_many_lines,

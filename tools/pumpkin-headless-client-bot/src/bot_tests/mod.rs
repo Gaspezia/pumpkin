@@ -3,6 +3,7 @@ mod embedded_stop;
 mod login_and_movement;
 mod peaceful_despawn;
 mod player_freed;
+mod plugin_passengers;
 mod rider_recenter;
 mod status_ping;
 mod teleport_recenter;
@@ -17,6 +18,8 @@ pub async fn run_bot_tests(
     summary_lines: &mut Vec<String>,
 ) -> Result<(), String> {
     status_ping::run_bot_status_ping_test(addr, summary_lines).await?;
+
+    plugin_passengers::run_plugin_passengers_test(server, summary_lines)?;
 
     let (bot1, bot2) =
         login_and_movement::run_login_and_movement_tests(server, addr, summary_lines).await?;
