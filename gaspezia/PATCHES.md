@@ -590,11 +590,13 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 
 ### Patch 69 : la bordure arrive au client en ticks
 
-- Cause : verifiee au bytecode de `paper-26.3.jar` : `ClientboundSetBorderLerpSizePacket` et `ClientboundInitializeBorderPacket` portent `WorldBorder.getLerpTime()`, soit le nombre de TICKS restant (`MovingBorderExtent.update` retire 1 par tick). Pumpkin envoyait des millisecondes (`speed`, interne), donc le client dessinait la reduction 50 fois trop lentement (30 s = 25 min) et un joueur arrivant en cours de route recevait 50 fois trop de temps restant. Meme defaut chez upstream (Pumpkin-MC/Pumpkin#4598, ouverte ; master ne l'a pas corrige a `6f6321a82`). Le patch 49 pretendait que les paquets lerp partaient deja correctement : faux.
-- Correctif : `Worldborder::lerp_ticks`, `lerp_packet`, `initialize_packet` (`crates/pumpkin-core/src/world/border.rs`). Le temps interne reste en ms (serveur, degats).
-- Tests : `a_transition_goes_to_the_client_in_ticks_not_milliseconds` (unitaire, les memes constructeurs de paquets que `set_diameter` et `init_client`) et `bot:border_transition_in_ticks` (un vrai client recoit 600 pour 30 s, et le joueur arrive en cours de route recoit les ticks restants).
+- Cause : verifiee au bytecode de `paper-26.3.jar` et de `server-26.4.jar` : `ClientboundSetBorderLerpSizePacket` et `ClientboundInitializeBorderPacket` portent `WorldBorder.getLerpTime()`, soit le nombre de TICKS restant (`MovingBorderExtent.update` retire 1 par tick), et `WorldBorderCommand.setSize` passe ses ticks tels quels a `lerpSizeBetween`. Pumpkin envoyait des millisecondes : une reduction de 30 s durait 25 min a l'ecran, et un joueur arrivant en cours de route recevait 50 fois trop de temps. Meme defaut chez upstream (Pumpkin-MC/Pumpkin#4598, ouverte). Le patch 49 pretendait a tort que les paquets lerp partaient deja correctement.
+- Mauvaise approche, abandonnee (revue du 12/12) : convertir les ms en ticks dans `set_diameter`. Le WIT v0.2 (`world.wit`) documente `set-diameter` et `get-target-speed` en TICKS : un plugin qui passait 600 pour 30 s aurait eu 12 ticks. Les fautifs sont les deux conversions en amont.
+- Correctif : `Worldborder.speed` est en TICKS partout (paquets, WIT, vanilla). La commande passe `time_in_ticks` tel quel (plus de `* 50`), `set-size-transition` fait `secondes * 20` (hotes v0.1 et v0.2, plus de `* 1000`), `set-diameter` est inchange. Le suivi cote serveur (patch 54) garde l'horloge murale : `TICK_MILLIS` (50) convertit `speed` en duree pour `diameter_at`, et `lerp_remaining_ticks` donne les ticks restants au joueur qui arrive.
+- Tests : `a_transition_goes_to_the_client_in_ticks_not_milliseconds` (unitaire) et `bot:border_transition_in_ticks` (un vrai client recoit 600 pour `set_diameter(.., Some(600))`, et le joueur arrive en cours de route recoit les ticks restants).
+- Plugins : GArena-rs appelle `get_border().set_size_transition(target, secs)` (secondes, seul appel de bordure avec diametre des modes) : correct avant et apres. Aucun mode n'appelle `set-diameter` ni `get-target-speed`. `get-target-speed` renvoie maintenant des ticks (le WIT) au lieu de millisecondes.
 - Un plugin ne peut pas le faire : les paquets de bordure sont construits par l'hote ; envoyer soi-meme les paquets bruts doublerait l'etat serveur.
-- Proposable upstream : oui.
+- Proposable upstream : oui (PR `fix(world)` en cours de preparation, branche `Gaspezia/pumpkin:fix/worldborder-lerp-ticks`, sans le suivi serveur du patch 54).
 
 ### Patch 70 : son de bris de la potion jetable
 
