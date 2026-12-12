@@ -1059,7 +1059,7 @@ impl HostEntityWithStore<PluginHostState> for HasSelf<PluginHostState> {
         run_blocking(accessor, move || {
             entity
                 .get_entity()
-                .add_passenger(Arc::clone(&entity), passenger);
+                .add_passenger_for_plugin(Arc::clone(&entity), passenger);
         })
         .await
     }

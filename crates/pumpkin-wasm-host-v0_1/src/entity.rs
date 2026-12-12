@@ -834,7 +834,7 @@ impl crate::pumpkin::plugin::world::HostEntityWithStore<PluginHostState>
             .pump_blocking(&mut host, move || {
                 entity
                     .get_entity()
-                    .add_passenger(Arc::clone(&entity), passenger);
+                    .add_passenger_for_plugin(Arc::clone(&entity), passenger);
             })
             .await
     }
