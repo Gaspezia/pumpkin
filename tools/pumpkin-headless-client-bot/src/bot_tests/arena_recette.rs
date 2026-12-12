@@ -31,8 +31,8 @@ use pumpkin_core::{
 };
 use pumpkin_data::{
     attributes::Attributes, data_component::DataComponent, data_component_impl::PotionContentsImpl,
-    dimension::Dimension, entity::EntityType, item::Item, item_stack::ItemStack,
-    packet::CURRENT_MC_VERSION, potion::Potion,
+    dimension::Dimension, effect::StatusEffect, entity::EntityType, item::Item,
+    item_stack::ItemStack, packet::CURRENT_MC_VERSION, potion::Potion,
 };
 use pumpkin_protocol::{
     java::client::play::{CInitializeWorldBorder, CSetBorderLerpSize, CWorldEvent},
@@ -52,6 +52,7 @@ pub async fn run_arena_recette_tests(
     border_in_ticks(server, addr, summary_lines).await?;
     combat_mode_switch(server, addr, summary_lines).await?;
     arrow_on_one_heart(server, addr, summary_lines).await?;
+    consume_slot_change(server, addr, summary_lines).await?;
     item_consume_at_the_end(server, addr, summary_lines).await?;
     Ok(())
 }
@@ -480,5 +481,96 @@ async fn item_consume_at_the_end(
         return Err("consume: a cancelled consumption still used the potion up".into());
     }
     summary_lines.push("[PASS] bot:item_consume_event_at_the_end_with_replacement".to_string());
+    Ok(())
+}
+
+/// Patch 73, vanilla `LivingEntity.updatingUsingItem`: the player drinks, changes hotbar slot
+/// (real `SSetHeldItem` packet) and keeps the right click. The drink stops: no event, no effect,
+/// the potion is intact and so is the stack of the new slot (before the fix the end of the drink
+/// fell back on the item held at that time, applied the potion and used up one of it).
+async fn consume_slot_change(
+    server: &Arc<Server>,
+    addr: SocketAddr,
+    summary_lines: &mut Vec<String>,
+) -> Result<(), String> {
+    use pumpkin_protocol::{
+        codec::var_int::VarInt,
+        java::server::play::{SSetHeldItem, SUseItem},
+    };
+
+    let (mut bot, player) = join(server, addr, "SwapBot").await?;
+    let probe = Arc::new(ConsumeProbe {
+        mode: AtomicUsize::new(0),
+        fired: AtomicUsize::new(0),
+    });
+    server
+        .plugin_manager
+        .register_blocking::<PlayerItemConsumeEvent, _>(
+            probe.clone(),
+            EventPriority::Normal,
+            Some("slot_swap_test".to_string()),
+        );
+    tick(server, 40).await;
+
+    let wool = || ItemStack::new(10, &Item::WHITE_WOOL);
+    player.inventory.set_selected_slot(0);
+    player
+        .inventory
+        .set_held_item(potion_stack_of(&Item::POTION, &Potion::SWIFTNESS));
+    player.inventory.set_selected_slot(1);
+    player.inventory.set_held_item(wool());
+    player.inventory.set_selected_slot(0);
+
+    bot.send_packet(&SUseItem {
+        hand: VarInt(0),
+        sequence: VarInt(1),
+        yaw: 0.0,
+        pitch: 0.0,
+    })
+    .await?;
+    tick(server, 5).await;
+    if player
+        .living_entity
+        .item_in_use
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_none()
+    {
+        return Err("consume_slot_change: the drink did not start".into());
+    }
+    bot.send_packet(&SSetHeldItem { slot: 1 }).await?;
+    tick(server, 60).await;
+
+    let fired = probe.fired.load(Ordering::SeqCst);
+    if fired != 0 {
+        return Err(format!(
+            "consume_slot_change: {fired} consume event(s) after a slot change, expected none"
+        ));
+    }
+    if player.living_entity.has_effect(&StatusEffect::SPEED) {
+        return Err("consume_slot_change: the potion effect applied after a slot change".into());
+    }
+    if player
+        .living_entity
+        .item_in_use
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
+    {
+        return Err("consume_slot_change: the use did not stop on the slot change".into());
+    }
+    let held = player.inventory.held_item();
+    if held.item.id != Item::WHITE_WOOL.id || held.item_count != 10 {
+        return Err(format!(
+            "consume_slot_change: the stack of the new slot was touched ({} x{})",
+            held.item.registry_key, held.item_count
+        ));
+    }
+    player.inventory.set_selected_slot(0);
+    let potion = player.inventory.held_item();
+    if potion.item.id != Item::POTION.id || potion.item_count != 1 {
+        return Err("consume_slot_change: the drunk potion is no longer intact".into());
+    }
+    summary_lines.push("[PASS] bot:consume_stops_on_slot_change".to_string());
     Ok(())
 }
