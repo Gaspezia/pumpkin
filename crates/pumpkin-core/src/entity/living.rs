@@ -1157,6 +1157,38 @@ impl LivingEntity {
         self.entity.send_bedrock_actor_data(&meta);
     }
 
+    /// Vanilla `LivingEntity.updatingUsingItem`: while an item is in use, the item of the used
+    /// hand must still be the same item (`ItemStack.isSameItem`). If not (the player changed hotbar
+    /// slot, dropped or swapped the item), the use stops (`stopUsingItem`): nothing is consumed and
+    /// no effect applies. If it is the same item, the stack in use follows the stack of the hand.
+    /// Restricted to players: mobs set their active hand from their own equipment goals.
+    fn stop_using_item_if_hand_changed(&self, caller: &dyn EntityBase) {
+        if caller.get_player().is_none() {
+            return;
+        }
+        let Some(hand) = *self
+            .active_hand
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        else {
+            return;
+        };
+        let in_hand = self.get_stack_in_hand(caller, hand);
+        let mut item_in_use = self
+            .item_in_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(in_use) = item_in_use.as_ref() else {
+            return;
+        };
+        if !in_hand.is_empty() && in_hand.item.id == in_use.item.id {
+            *item_in_use = Some(in_hand);
+        } else {
+            drop(item_in_use);
+            self.clear_active_hand();
+        }
+    }
+
     pub fn clear_active_hand(&self) {
         let prev = self
             .item_in_use
@@ -5080,6 +5112,8 @@ impl EntityBase for LivingEntity {
         }
 
         self.tick_effects();
+
+        self.stop_using_item_if_hand_changed(caller);
 
         let remaining_use_ticks = self.item_use_time.load(Ordering::Relaxed);
         if remaining_use_ticks > 0 {
