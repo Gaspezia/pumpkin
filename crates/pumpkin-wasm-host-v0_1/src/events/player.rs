@@ -1018,6 +1018,7 @@ impl ToFromWasmEvent
             Event::PlayerItemConsumeEvent(data) => Self {
                 player: consume_player(state, &data.player),
                 item_name: data.item_name,
+                replacement: None,
                 cancelled: data.cancelled,
             },
             _ => panic!("unexpected event type"),
