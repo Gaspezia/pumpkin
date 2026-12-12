@@ -23,8 +23,9 @@ use crate::{
             permission::Permission,
             player::{BanIpOptions, BanPlayerOptions, Player},
             server::{
-                BanManager as WitBanManager, BannedIpEntry, BannedPlayerEntry, Difficulty,
-                Dimension, OpEntry, OpManager as WitOpManager, ProcessInfo, Server, SysInfo,
+                BanManager as WitBanManager, BannedIpEntry, BannedPlayerEntry,
+                CombatMode as WitCombatMode, Difficulty, Dimension, OpEntry,
+                OpManager as WitOpManager, ProcessInfo, Server, SysInfo,
                 WhitelistEntry as WitWhitelistEntry, WhitelistManager as WitWhitelistManager,
             },
             uuid::Uuid as WitUuid,
@@ -102,6 +103,15 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
             pumpkin_util::Difficulty::Easy => Difficulty::Easy,
             pumpkin_util::Difficulty::Normal => Difficulty::Normal,
             pumpkin_util::Difficulty::Hard => Difficulty::Hard,
+        })
+    }
+
+    fn get_combat_mode(&mut self, _res: Resource<Server>) -> wasmtime::Result<WitCombatMode> {
+        let server = self.require_server()?;
+        Ok(if server.combat_mode().is_legacy() {
+            WitCombatMode::Legacy18
+        } else {
+            WitCombatMode::Modern
         })
     }
 
@@ -579,6 +589,22 @@ impl pumpkin::plugin::server::HostServerWithStore<PluginHostState> for HasSelf<P
         };
         run_blocking(accessor, move || {
             server.set_difficulty(internal_diff, true);
+        })
+        .await
+    }
+
+    async fn set_combat_mode(
+        accessor: &Accessor<PluginHostState, Self>,
+        _rep: Resource<Server>,
+        mode: WitCombatMode,
+    ) -> wasmtime::Result<()> {
+        let server = accessor.server()?;
+        let mode = match mode {
+            WitCombatMode::Modern => pumpkin_config::CombatMode::Modern,
+            WitCombatMode::Legacy18 => pumpkin_config::CombatMode::Legacy1_8,
+        };
+        run_blocking(accessor, move || {
+            server.set_combat_mode(mode);
         })
         .await
     }
