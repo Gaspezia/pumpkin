@@ -111,9 +111,11 @@ fn collect(mut bot: HeadlessBot, ids: Vec<i32>) -> Collector {
 }
 
 impl Collector {
-    async fn finish(self) -> (HeadlessBot, Vec<(i32, Bytes)>) {
+    async fn finish(self) -> Result<(HeadlessBot, Vec<(i32, Bytes)>), String> {
         self.stop.notify_one();
-        self.handle.await.expect("collector task")
+        self.handle
+            .await
+            .map_err(|err| format!("packet collector task failed: {err}"))
     }
 }
 
@@ -181,7 +183,7 @@ async fn potion_break_sound(
     throw(&Potion::HARMING, false); // 2007 then 1054
     tick(server, 20).await;
 
-    let (_bot, packets) = collector.finish().await;
+    let (_bot, packets) = collector.finish().await?;
     let events: Vec<i32> = packets
         .iter()
         .map(|(_, p)| i32::from_be_bytes([p[0], p[1], p[2], p[3]]))
@@ -206,16 +208,17 @@ async fn border_in_ticks(
     let (bot, _player) = join(server, addr, "BorderA").await?;
     let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
     let collector = collect(bot, vec![CSetBorderLerpSize::to_id(CURRENT_MC_VERSION)]);
-    {
-        let mut border = world
+    let set_border = |diameter: f64, ms: Option<i64>| {
+        world
             .worldborder
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        border.set_diameter(&world, 200.0, None);
-        border.set_diameter(&world, 100.0, Some(30_000));
-    }
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_diameter(&world, diameter, ms);
+    };
+    set_border(200.0, None);
+    set_border(100.0, Some(30_000));
     tick(server, 20).await;
-    let (bot_a, packets) = collector.finish().await;
+    let (bot_a, packets) = collector.finish().await?;
     let lerp = packets
         .first()
         .map(|(_, p)| var_long(&p[16..]))
@@ -233,7 +236,7 @@ async fn border_in_ticks(
         vec![CInitializeWorldBorder::to_id(CURRENT_MC_VERSION)],
     );
     tick(server, 40).await;
-    let (_bot_b, packets) = collector.finish().await;
+    let (_bot_b, packets) = collector.finish().await?;
     let init = packets
         .first()
         .map(|(_, p)| var_long(&p[32..]))
@@ -244,13 +247,7 @@ async fn border_in_ticks(
         ));
     }
     drop(bot_a);
-    {
-        let mut border = world
-            .worldborder
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        border.set_diameter(&world, 29_999_984.0, None);
-    }
+    set_border(29_999_984.0, None);
     summary_lines.push("[PASS] bot:border_transition_in_ticks".to_string());
     Ok(())
 }
