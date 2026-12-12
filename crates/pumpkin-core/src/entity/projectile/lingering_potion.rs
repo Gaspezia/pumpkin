@@ -183,6 +183,23 @@ impl EntityBase for LingeringPotionEntity {
             chunk_pos,
             &CWorldEvent::new(event_id, block_pos, color, false),
         );
+        // Particles (2002/2007) are silent on the client: the break sound is its own level event
+        // (1053/1054) that vanilla sends unless the potion is silent.
+        if !self
+            .get_entity()
+            .silent
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            world.sync_world_event(
+                if has_instant {
+                    pumpkin_data::world::WorldEvent::SoundInstantPotionSplash
+                } else {
+                    pumpkin_data::world::WorldEvent::SoundSpellPotionSplash
+                },
+                block_pos,
+                0,
+            );
+        }
 
         // Spawn and configure an `AreaEffectCloud` entity
         extinguish_fire_if_water_potion(&world, hit_pos, &stack);

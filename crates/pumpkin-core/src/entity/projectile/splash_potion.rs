@@ -323,6 +323,23 @@ impl EntityBase for SplashPotionEntity {
             to_chunk_pos(&Vector2::new(block_pos.0.x, block_pos.0.z)),
             &CWorldEvent::new(event_id, block_pos, color, false),
         );
+        // Particles (2002/2007) are silent on the client: the break sound is its own level event
+        // (1053/1054) that vanilla sends unless the potion is silent.
+        if !self
+            .get_entity()
+            .silent
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            world.sync_world_event(
+                if has_instant {
+                    pumpkin_data::world::WorldEvent::SoundInstantPotionSplash
+                } else {
+                    pumpkin_data::world::WorldEvent::SoundSpellPotionSplash
+                },
+                block_pos,
+                0,
+            );
+        }
 
         let search_box = self.get_entity().bounding_box.load().expand(4.0, 2.0, 4.0);
         rehydrate_axolotls_around(&world, &stack, &search_box);
