@@ -38,7 +38,6 @@ spec:
         # Cache cargo persistant (PVC pumpkin-cargo-cache, gaspezia-stacks) : les dependances du registre ne sont
         # plus recompilees a chaque build (Backlogs#353). Cache jetable : s'il manque, le build repart a froid.
         - { name: CARGO_HOME, value: /cache/cargo }
-        - { name: CARGO_TARGET_DIR, value: /cache/target }
       volumeMounts:
         - { name: cargo-cache, mountPath: /cache }
       resources:
@@ -80,8 +79,23 @@ spec:
       when { anyOf { branch 'gaspezia'; branch 'gaspezia-next' } }
       steps {
         container('rust') {
-          sh 'cargo build --release -p pumpkin --features plugin-v0_2'
-          sh 'mkdir -p target/release && cp /cache/target/release/pumpkin target/release/pumpkin && ls -l target/release/pumpkin && du -sh /cache/target /cache/cargo'
+          // Un repertoire target par branche (gaspezia / gaspezia-next sont deux jobs distincts qui peuvent
+          // tourner en meme temps sur le meme PVC : cargo serialise sur ses verrous, mais les cibles restent separees).
+          // Garde-fou : au-dela de 75 % d'occupation du volume, la cible de la branche est videe (cache jetable).
+          sh '''
+            set -eu
+            export CARGO_TARGET_DIR=/cache/target/$(echo "$BRANCH_NAME" | tr '/' '_')
+            # local-path n'applique pas le quota du PVC (40 Gi) : on mesure l'occupation reelle avec du.
+            USED_MB=$(du -sm /cache | cut -f1); QUOTA_MB=40960
+            echo "Occupation du cache cargo : ${USED_MB} Mo sur ${QUOTA_MB} Mo ($((USED_MB * 100 / QUOTA_MB)) %)"
+            if [ $((USED_MB * 100 / QUOTA_MB)) -gt 75 ]; then echo "> 75 % : nettoyage de $CARGO_TARGET_DIR"; rm -rf "$CARGO_TARGET_DIR"; fi
+            cargo build --release -p pumpkin --features plugin-v0_2
+            mkdir -p target/release
+            cp "$CARGO_TARGET_DIR/release/pumpkin" target/release/pumpkin
+            ls -l target/release/pumpkin
+            du -sh /cache/target /cache/cargo
+            echo "Occupation apres build : $(du -sm /cache | cut -f1) Mo sur 40960 Mo"
+          '''
         }
       }
     }
