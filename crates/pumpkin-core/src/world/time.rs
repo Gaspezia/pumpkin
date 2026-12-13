@@ -416,8 +416,8 @@ mod world_change_tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             weather.raining = true;
             weather.rain_level = 1.0;
-            weather.thunder_level = 0.5;
-        }
+            weather.thunder_level = 0.5
+        };
 
         let (transport, peer) = tokio::io::duplex(1 << 20);
         let (read, write) = tokio::io::split(transport);
