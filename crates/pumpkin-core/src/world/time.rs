@@ -289,6 +289,18 @@ mod world_change_tests {
         server::Server,
     };
 
+    /// Starts a thunderstorm in `world` (a synchronous helper, so the weather lock never lives
+    /// across an await point of the test).
+    fn make_stormy(world: &crate::world::World) {
+        let mut weather = world
+            .weather
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        weather.raining = true;
+        weather.rain_level = 1.0;
+        weather.thunder_level = 0.5;
+    }
+
     /// A player changing world (`teleport_world`, respawn) goes through `send_world_info`. The
     /// client keeps one clock state for the whole connection, so the new world's clocks must be
     /// sent there, as vanilla `PlayerList.sendLevelInfo` does. A world with `advance_time` off
@@ -409,14 +421,7 @@ mod world_change_tests {
         )
         .await?;
         let world = server.worlds.load().first().cloned().ok_or("No world")?;
-        let mut weather = world
-            .weather
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        weather.raining = true;
-        weather.rain_level = 1.0;
-        weather.thunder_level = 0.5;
-        drop(weather);
+        make_stormy(&world);
 
         let (transport, peer) = tokio::io::duplex(1 << 20);
         let (read, write) = tokio::io::split(transport);
