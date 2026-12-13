@@ -5709,14 +5709,16 @@ impl Player {
         health > 0.0 && health < max_health
     }
 
-    pub fn add_exhaustion(&self, exhaustion: f32) {
+    /// Fires `EntityExhaustionEvent` for `exhaustion` and returns the amount to add, or `None` when
+    /// the player is invulnerable or a plugin cancelled it. Holds no lock while the event runs.
+    pub fn fire_exhaustion_event(&self, exhaustion: f32) -> Option<f32> {
         if self
             .abilities
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .invulnerable
         {
-            return;
+            return None;
         }
         let mut exhaustion_event =
             crate::plugin::api::events::entity::entity_exhaustion::EntityExhaustionEvent::new(
@@ -5728,11 +5730,27 @@ impl Player {
                 .plugin_manager
                 .fire_blocking(&server, exhaustion_event);
         }
-        if exhaustion_event.cancelled {
-            return;
+        (!exhaustion_event.cancelled).then_some(exhaustion_event.exhaustion)
+    }
+
+    /// Fires `FoodLevelChangeEvent` for the new `food_level` and returns the level to apply (a plugin
+    /// can change it), or `None` when a plugin cancelled the change.
+    pub fn fire_food_level_change_event(&self, food_level: u8) -> Option<u8> {
+        let mut food_event =
+            crate::plugin::api::events::entity::food_level_change::FoodLevelChangeEvent::new(
+                self.living_entity.entity.entity_id,
+                food_level,
+            );
+        if let Some(server) = self.world().server.upgrade() {
+            food_event = server.plugin_manager.fire_blocking(&server, food_event);
         }
-        self.hunger_manager
-            .add_exhaustion(exhaustion_event.exhaustion);
+        (!food_event.cancelled).then_some(food_event.food_level)
+    }
+
+    pub fn add_exhaustion(&self, exhaustion: f32) {
+        if let Some(exhaustion) = self.fire_exhaustion_event(exhaustion) {
+            self.hunger_manager.add_exhaustion(exhaustion);
+        }
     }
 
     pub fn heal(&self, additional_health: f32) {
@@ -5960,18 +5978,10 @@ impl Player {
     }
 
     pub fn set_food_level(&self, food_level: u8) {
-        let mut food_event =
-            crate::plugin::api::events::entity::food_level_change::FoodLevelChangeEvent::new(
-                self.living_entity.entity.entity_id,
-                food_level,
-            );
-        if let Some(server) = self.world().server.upgrade() {
-            food_event = server.plugin_manager.fire_blocking(&server, food_event);
-        }
-        if food_event.cancelled {
+        let Some(food_level) = self.fire_food_level_change_event(food_level) else {
             return;
-        }
-        self.hunger_manager.set_level(food_event.food_level);
+        };
+        self.hunger_manager.set_level(food_level);
         self.send_health();
     }
 

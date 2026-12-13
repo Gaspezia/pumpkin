@@ -34,6 +34,8 @@ struct LegacyFoodStep {
     exhaustion: f32,
     timer: u32,
     heal: bool,
+    /// Exhaustion the regeneration costs; the caller adds it through `EntityExhaustionEvent`.
+    regen_cost: f32,
     starve: bool,
 }
 
@@ -47,7 +49,7 @@ fn legacy_step(
     can_heal: bool,
     health: f32,
 ) -> LegacyFoodStep {
-    let (mut heal, mut starve) = (false, false);
+    let (mut heal, mut starve, mut regen_cost) = (false, false, 0.0);
     if exhaustion > EXHAUSTION_COST {
         exhaustion -= EXHAUSTION_COST;
         if saturation > 0.0 {
@@ -60,7 +62,7 @@ fn legacy_step(
         timer += 1;
         if timer >= 80 {
             heal = true;
-            exhaustion = (exhaustion + 3.0).min(MAX_EXHAUSTION);
+            regen_cost = 3.0;
             timer = 0;
         }
     } else if level == 0 {
@@ -80,6 +82,7 @@ fn legacy_step(
         exhaustion,
         timer,
         heal,
+        regen_cost,
         starve,
     }
 }
@@ -99,10 +102,26 @@ impl HungerManager {
             player.can_food_heal(),
             player.living_entity.health.load(),
         );
-        let changed = step.level != self.level.load() || step.saturation != self.saturation.load();
-        self.level.store(step.level);
+        // Every drop of the food level goes through `FoodLevelChangeEvent` (Bukkit `FoodData.tick`),
+        // and so does the exhaustion of the regeneration (`EntityExhaustionEvent`).
+        let current_level = self.level.load();
+        let level = if step.level < current_level {
+            player
+                .fire_food_level_change_event(step.level)
+                .map_or(current_level, |level| level.min(MAX_FOOD))
+        } else {
+            step.level
+        };
+        let mut exhaustion = step.exhaustion;
+        if step.heal
+            && let Some(cost) = player.fire_exhaustion_event(step.regen_cost)
+        {
+            exhaustion = (exhaustion + cost).min(MAX_EXHAUSTION);
+        }
+        let changed = level != current_level || step.saturation != self.saturation.load();
+        self.level.store(level);
         self.saturation.store(step.saturation);
-        self.exhaustion.store(step.exhaustion);
+        self.exhaustion.store(exhaustion);
         self.tick_timer.store(step.timer);
         if changed {
             player.send_health();
@@ -139,8 +158,11 @@ impl HungerManager {
             exhaustion -= EXHAUSTION_COST;
             if saturation > 0.0 {
                 saturation = (saturation - 1.0).max(0.0);
-            } else if difficulty != Difficulty::Peaceful {
-                level = level.saturating_sub(1);
+            } else if difficulty != Difficulty::Peaceful && level > 0 {
+                // Bukkit `FoodData.tick`: the drop is announced, a plugin can cancel or change it.
+                level = player
+                    .fire_food_level_change_event(level - 1)
+                    .map_or(level, |new_level| new_level.min(MAX_FOOD));
             }
             needs_sync = true;
         }
@@ -150,7 +172,9 @@ impl HungerManager {
             if timer >= 10 {
                 let cost = saturation.min(6.0);
                 heal_amount = cost / 6.0;
-                exhaustion = (exhaustion + cost).min(MAX_EXHAUSTION);
+                if let Some(cost) = player.fire_exhaustion_event(cost) {
+                    exhaustion = (exhaustion + cost).min(MAX_EXHAUSTION);
+                }
                 timer = 0;
                 needs_sync = true;
             }
@@ -158,7 +182,9 @@ impl HungerManager {
             timer += 1;
             if timer >= 80 {
                 heal_amount = 1.0;
-                exhaustion = (exhaustion + 6.0).min(MAX_EXHAUSTION);
+                if let Some(cost) = player.fire_exhaustion_event(6.0) {
+                    exhaustion = (exhaustion + cost).min(MAX_EXHAUSTION);
+                }
                 timer = 0;
                 needs_sync = true;
             }
@@ -286,7 +312,8 @@ mod tests {
         for _ in 0..ticks {
             last = legacy_step(st, Difficulty::Normal, true, true, health);
             heals += u32::from(last.heal);
-            st = (last.level, last.saturation, last.exhaustion, last.timer);
+            let exhaustion = (last.exhaustion + last.regen_cost).min(MAX_EXHAUSTION);
+            st = (last.level, last.saturation, exhaustion, last.timer);
         }
         (heals, last)
     }
@@ -296,7 +323,7 @@ mod tests {
         // Full food and a lot of saturation: still 1 HP per 80 ticks (no 1.9 fast regeneration).
         let (heals, last) = run(80, (20, 20.0, 0.0, 0), 10.0);
         assert_eq!(heals, 1);
-        assert_eq!(last.exhaustion, 3.0);
+        assert_eq!(last.regen_cost, 3.0);
         assert_eq!(run(79, (20, 20.0, 0.0, 0), 10.0).0, 0);
         assert_eq!(run(240, (20, 20.0, 0.0, 0), 10.0).0, 3);
     }
