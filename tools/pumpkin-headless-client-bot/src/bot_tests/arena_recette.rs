@@ -209,15 +209,15 @@ async fn border_in_ticks(
     let (bot, _player) = join(server, addr, "BorderA").await?;
     let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
     let collector = collect(bot, vec![CSetBorderLerpSize::to_id(CURRENT_MC_VERSION)]);
-    let set_border = |diameter: f64, ms: Option<i64>| {
+    let set_border = |diameter: f64, ticks: Option<i64>| {
         world
             .worldborder
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .set_diameter(&world, diameter, ms);
+            .set_diameter(&world, diameter, ticks);
     };
     set_border(200.0, None);
-    set_border(100.0, Some(30_000));
+    set_border(100.0, Some(600));
     tick(server, 20).await;
     let (bot_a, packets) = collector.finish().await?;
     let lerp = packets
