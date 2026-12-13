@@ -4576,32 +4576,7 @@ impl World {
             .await;
 
         // Send initial weather state
-        let (is_raining, rain_level, thunder_level) = {
-            let weather = self
-                .weather
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (
-                weather.raining,
-                weather.rain_level.clamp(0.0, 1.0),
-                weather.thunder_level.clamp(0.0, 1.0),
-            )
-        };
-        if is_raining {
-            client
-                .enqueue_client_packet(&CGameEvent::new(GameEvent::BeginRaining, 0.0))
-                .await;
-
-            client
-                .enqueue_client_packet(&CGameEvent::new(GameEvent::RainLevelChange, rain_level))
-                .await;
-            client
-                .enqueue_client_packet(&CGameEvent::new(
-                    GameEvent::ThunderLevelChange,
-                    thunder_level,
-                ))
-                .await;
-        }
+        self.send_weather(player);
 
         let player_bossbars = server
             .bossbars
@@ -4686,6 +4661,31 @@ impl World {
         self.send_to_tracking_players_bedrock(from.get_entity(), &be_armor_equipment);
     }
 
+    /// Vanilla `PlayerList.sendLevelInfo` weather: a raining level starts the rain on the client
+    /// and sets its rain and thunder levels. A clear level sends nothing, the client's level
+    /// starts clear.
+    fn send_weather(&self, player: &Player) {
+        let (is_raining, rain_level, thunder_level) = {
+            let weather = self
+                .weather
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (
+                weather.raining,
+                weather.rain_level.clamp(0.0, 1.0),
+                weather.thunder_level.clamp(0.0, 1.0),
+            )
+        };
+        if is_raining {
+            player.try_send_client_packet(&CGameEvent::new(GameEvent::BeginRaining, 0.0));
+            player.try_send_client_packet(&CGameEvent::new(GameEvent::RainLevelChange, rain_level));
+            player.try_send_client_packet(&CGameEvent::new(
+                GameEvent::ThunderLevelChange,
+                thunder_level,
+            ));
+        }
+    }
+
     pub fn send_world_info(&self, player: &Arc<Player>) {
         if let ClientPlatform::Java(client) = player.client.as_ref() {
             self.worldborder
@@ -4693,6 +4693,13 @@ impl World {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .init_client(client);
         }
+
+        // Vanilla `PlayerList.sendLevelInfo` also sends the new level's clocks. The client's clock
+        // state lives as long as the connection, not the level: without this a player who changes
+        // world keeps the previous world's rate (a frozen map keeps ticking), while one who joins
+        // the world directly gets its state from `add_player`.
+        player.send_time(self);
+        self.send_weather(player);
 
         // TODO: World spawn (compass stuff)
 
