@@ -1,6 +1,7 @@
 mod arena_recette;
 mod attack_event;
 mod embedded_stop;
+mod hunger_events;
 mod login_and_movement;
 mod peaceful_despawn;
 mod player_freed;
@@ -65,6 +66,10 @@ pub async fn run_bot_tests(
 
     if selected("attack_event") {
         attack_event::run_attack_event_test(server, addr, summary_lines).await?;
+    }
+
+    if selected("hunger_events") {
+        hunger_events::run_hunger_events_test(server, addr, summary_lines).await?;
     }
 
     if selected("rider_recenter") {
