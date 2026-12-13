@@ -6363,6 +6363,12 @@ impl Player {
             },
         );
 
+        // Spectators hold no chunk ticket (unless `spectators_generate_chunks`), so entering or leaving
+        // spectator mode in place must take or drop them now: no move follows to do it.
+        if (event.previous_gamemode == GameMode::Spectator) != (gamemode == GameMode::Spectator) {
+            crate::world::chunker::update_position(self);
+        }
+
         self.retrack_players();
         true
     }
