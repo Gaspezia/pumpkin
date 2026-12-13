@@ -61,7 +61,21 @@ pub fn update_position(player: &Arc<Player>) {
     let view_distance = get_view_distance(player);
     let new_cylindrical = Cylindrical::new(new_chunk_center, view_distance);
 
-    if old_cylindrical == new_cylindrical {
+    // A spectator holds no chunk ticket unless `spectators_generate_chunks` is on, so leaving spectator
+    // mode without moving changes the tickets to hold while the watched section stays the same.
+    let should_hold_tickets = !player.is_spectator()
+        || world
+            .level_info
+            .load()
+            .game_rules
+            .spectators_generate_chunks;
+    let holds_tickets = player
+        .held_chunk_tickets
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some_and(|(_, view, _)| view.is_some());
+
+    if old_cylindrical == new_cylindrical && holds_tickets == should_hold_tickets {
         return;
     }
 
