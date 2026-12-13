@@ -72,6 +72,7 @@ spec:
       steps {
         container('rust') {
           sh 'cargo build --release -p pumpkin --features plugin-v0_2'
+          sh 'ls -l target/release/pumpkin'
         }
       }
     }
