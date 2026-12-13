@@ -409,15 +409,14 @@ mod world_change_tests {
         )
         .await?;
         let world = server.worlds.load().first().cloned().ok_or("No world")?;
-        {
-            let mut weather = world
-                .weather
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            weather.raining = true;
-            weather.rain_level = 1.0;
-            weather.thunder_level = 0.5
-        };
+        let mut weather = world
+            .weather
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        weather.raining = true;
+        weather.rain_level = 1.0;
+        weather.thunder_level = 0.5;
+        drop(weather);
 
         let (transport, peer) = tokio::io::duplex(1 << 20);
         let (read, write) = tokio::io::split(transport);
