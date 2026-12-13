@@ -256,3 +256,127 @@ mod tests {
         assert_eq!(time.time_of_day, 0);
     }
 }
+
+#[cfg(test)]
+mod world_change_tests {
+    use std::{sync::Arc, time::Duration};
+
+    use arc_swap::ArcSwap;
+    use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+    use pumpkin_data::{
+        game_rules::{GameRule, GameRuleValue},
+        packet::CURRENT_MC_VERSION,
+    };
+    use pumpkin_protocol::{
+        ConnectionState,
+        java::{client::play::CUpdateTime, packet_decoder::TCPNetworkDecoder},
+        packet::MultiVersionJavaPacket,
+        ser::NetworkReadExt,
+    };
+    use pumpkin_util::GameMode;
+    use uuid::Uuid;
+
+    use crate::{
+        data::VanillaData,
+        entity::player::Player,
+        net::{
+            ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig,
+            java::{JavaClient, pending::PendingConnection},
+        },
+        server::Server,
+    };
+
+    /// A player changing world (`teleport_world`, respawn) goes through `send_world_info`. The
+    /// client keeps one clock state for the whole connection, so the new world's clocks must be
+    /// sent there, as vanilla `PlayerList.sendLevelInfo` does. A world with `advance_time` off
+    /// must arrive as a paused clock, not leave the previous world's rate running.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn send_world_info_sends_the_new_worlds_paused_clock()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let basic = BasicConfiguration {
+            default_level_name: directory
+                .path()
+                .join("world")
+                .to_string_lossy()
+                .into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut advanced = AdvancedConfiguration::default();
+        advanced.networking.bedrock.online_mode = false;
+        let server = Server::new(
+            basic,
+            advanced,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            vec![],
+        )
+        .await?;
+        let world = server.worlds.load().first().cloned().ok_or("No world")?;
+        assert!(world.set_game_rule(&GameRule::AdvanceTime, GameRuleValue::Bool(false)));
+        world.set_time_of_day(6000);
+
+        let (transport, peer) = tokio::io::duplex(1 << 20);
+        let (read, write) = tokio::io::split(transport);
+        let pending = PendingConnection::from_transport(
+            Box::new(read),
+            Box::new(write),
+            "127.0.0.1:25565".parse()?,
+            0,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(&server),
+        );
+        let profile = GameProfile {
+            id: Uuid::new_v4(),
+            name: "TimeTest".into(),
+            properties: ArcSwap::from_pointee(vec![]),
+            profile_actions: None,
+        };
+        let mut client =
+            JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
+        client.connection_state.store(ConnectionState::Play);
+        client.start_outgoing_packet_task();
+        let player = Arc::new(Player::new(
+            Arc::new(ClientPlatform::Java(client)),
+            profile,
+            PlayerConfig::default(),
+            &world,
+            GameMode::Survival,
+        ));
+
+        world.send_world_info(&player);
+
+        let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+        let wanted = CUpdateTime::to_id(CURRENT_MC_VERSION);
+        let clock = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let packet = decoder.get_raw_packet().await.ok()?;
+                if packet.id == wanted {
+                    return Some(packet.payload);
+                }
+            }
+        })
+        .await
+        .map_err(|_| "no time packet after send_world_info")?
+        .ok_or("connection closed before any time packet")?;
+
+        let mut cursor = &clock[..];
+        let _game_time = cursor.get_i64_be()?;
+        assert_eq!(cursor.get_var_int()?.0, 1, "one clock update");
+        let _clock_id = cursor.get_var_int()?.0;
+        assert_eq!(cursor.get_var_long()?.0, 6000);
+        let _partial_tick = cursor.get_f32_be()?;
+        assert!(
+            (cursor.get_f32_be()? - 0.0).abs() < f32::EPSILON,
+            "paused clock"
+        );
+
+        if let Some(client) = player.client.java() {
+            client.close();
+            client.await_tasks().await;
+        }
+        Ok(())
+    }
+}

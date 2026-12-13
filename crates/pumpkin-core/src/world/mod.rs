@@ -4694,6 +4694,12 @@ impl World {
                 .init_client(client);
         }
 
+        // Vanilla `PlayerList.sendLevelInfo` also sends the new level's clocks. The client's clock
+        // state lives as long as the connection, not the level: without this a player who changes
+        // world keeps the previous world's rate (a frozen map keeps ticking), while one who joins
+        // the world directly gets its state from `add_player`.
+        player.send_time(self);
+
         // TODO: World spawn (compass stuff)
 
         if let ClientPlatform::Java(client) = player.client.as_ref()
