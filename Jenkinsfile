@@ -34,6 +34,12 @@ spec:
       image: nexus.gaspezia.lan/docker-all/rust:1.98-trixie
       command: ["sleep", "infinity"]
       tty: true
+      env:
+        # Cache cargo persistant (PVC pumpkin-cargo-cache, gaspezia-stacks) : les dependances du registre ne sont
+        # plus recompilees a chaque build (Backlogs#353). Cache jetable : s'il manque, le build repart a froid.
+        - { name: CARGO_HOME, value: /cache/cargo }
+      volumeMounts:
+        - { name: cargo-cache, mountPath: /cache }
       resources:
         # Mesure 2026-11-10 : lien final (LTO fat) = 9,9 Go de RSS pour un seul processus. A 8Gi : OOMKilled (builds #2 a #4).
         # 2026-12-07 : apres la MAJ upstream le lien monte a 13,1 Go (OOMKilled a 12Gi). requests = limits (QoS garanti) :
@@ -51,6 +57,8 @@ spec:
         - { name: nexus-docker-config, mountPath: /kaniko/.docker }
         - { name: gaspezia-ca, mountPath: /kaniko/ssl/certs/additional-ca-cert-bundle.crt, subPath: ca.crt }
   volumes:
+    - name: cargo-cache
+      persistentVolumeClaim: { claimName: pumpkin-cargo-cache }
     - name: nexus-docker-config
       secret: { secretName: nexus-ci, items: [{ key: .dockerconfigjson, path: config.json }] }
     - name: gaspezia-ca
@@ -71,8 +79,23 @@ spec:
       when { anyOf { branch 'gaspezia'; branch 'gaspezia-next' } }
       steps {
         container('rust') {
-          sh 'cargo build --release -p pumpkin --features plugin-v0_2'
-          sh 'ls -l target/release/pumpkin'
+          // Un repertoire target par branche (gaspezia / gaspezia-next sont deux jobs distincts qui peuvent
+          // tourner en meme temps sur le meme PVC : cargo serialise sur ses verrous, mais les cibles restent separees).
+          // Garde-fou : au-dela de 75 % d'occupation du volume, la cible de la branche est videe (cache jetable).
+          sh '''
+            set -eu
+            export CARGO_TARGET_DIR=/cache/target/$(echo "$BRANCH_NAME" | tr '/' '_')
+            # local-path n'applique pas le quota du PVC (40 Gi) : on mesure l'occupation reelle avec du.
+            USED_MB=$(du -sm /cache | cut -f1); QUOTA_MB=40960
+            echo "Occupation du cache cargo : ${USED_MB} Mo sur ${QUOTA_MB} Mo ($((USED_MB * 100 / QUOTA_MB)) %)"
+            if [ $((USED_MB * 100 / QUOTA_MB)) -gt 75 ]; then echo "> 75 % : nettoyage de $CARGO_TARGET_DIR"; rm -rf "$CARGO_TARGET_DIR"; fi
+            cargo build --release -p pumpkin --features plugin-v0_2
+            mkdir -p target/release
+            cp "$CARGO_TARGET_DIR/release/pumpkin" target/release/pumpkin
+            ls -l target/release/pumpkin
+            du -sh /cache/target /cache/cargo
+            echo "Occupation apres build : $(du -sm /cache | cut -f1) Mo sur 40960 Mo"
+          '''
         }
       }
     }
