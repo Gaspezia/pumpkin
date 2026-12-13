@@ -45,8 +45,9 @@ spec:
         # 2026-12-07 : apres la MAJ upstream le lien monte a 13,1 Go (OOMKilled a 12Gi). requests = limits (QoS garanti) :
         # la memoire est reservee, aucun pod voisin n'est tue.
         # 2026-12-13 (thin LTO, Backlogs#353) : pic mesure 10,31 Gio (#68) et 9,94 Gio (#69) -> 14 Gi = pic + 30 %.
-        requests: { cpu: "2", memory: "14Gi", ephemeral-storage: "10Gi" }
-        limits:   { cpu: "4", memory: "14Gi", ephemeral-storage: "16Gi" }
+        # CPU 4/8 (Backlogs#353) : noeud pool=ci = 16 CPU allouables, quasi vide hors builds ; thin LTO + 16 codegen-units se parallelisent.
+        requests: { cpu: "4", memory: "14Gi", ephemeral-storage: "10Gi" }
+        limits:   { cpu: "8", memory: "14Gi", ephemeral-storage: "16Gi" }
     - name: kaniko
       image: gcr.io/kaniko-project/executor:debug
       command: ["/busybox/cat"]
