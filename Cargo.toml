@@ -128,12 +128,11 @@ rust-version = "1.97"
 license = "GPL-3.0"
 
 [profile.release]
-lto = true
+# Thin LTO (comme le CI upstream, PR #4898) : le lien en fat LTO + codegen-units=1 dure ~28 min (Backlogs#353).
+lto = "thin"
 strip = "debuginfo"
-codegen-units = 1
 
-# The big library crates are mostly LLVM work before LTO. Fat LTO re-optimizes everything at the
-# final link, so splitting their own codegen here only speeds up the build.
+# The big library crates are mostly LLVM work before LTO: splitting their own codegen speeds up the build.
 [profile.release.package.pumpkin-data]
 codegen-units = 16
 
