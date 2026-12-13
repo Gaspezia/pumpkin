@@ -269,7 +269,10 @@ mod world_change_tests {
     };
     use pumpkin_protocol::{
         ConnectionState,
-        java::{client::play::CUpdateTime, packet_decoder::TCPNetworkDecoder},
+        java::{
+            client::play::{CGameEvent, CUpdateTime, GameEvent},
+            packet_decoder::TCPNetworkDecoder,
+        },
         packet::MultiVersionJavaPacket,
         ser::NetworkReadExt,
     };
@@ -372,6 +375,104 @@ mod world_change_tests {
             (cursor.get_f32_be()? - 0.0).abs() < f32::EPSILON,
             "paused clock"
         );
+
+        if let Some(client) = player.client.java() {
+            client.close();
+            client.await_tasks().await;
+        }
+        Ok(())
+    }
+
+    /// Same path for the weather: a raining world must start the rain on a player who changes
+    /// into it (the client's level is new), with the rain and thunder levels.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn send_world_info_sends_the_new_worlds_rain() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let basic = BasicConfiguration {
+            default_level_name: directory
+                .path()
+                .join("world")
+                .to_string_lossy()
+                .into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut advanced = AdvancedConfiguration::default();
+        advanced.networking.bedrock.online_mode = false;
+        let server = Server::new(
+            basic,
+            advanced,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            vec![],
+        )
+        .await?;
+        let world = server.worlds.load().first().cloned().ok_or("No world")?;
+        {
+            let mut weather = world
+                .weather
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            weather.raining = true;
+            weather.rain_level = 1.0;
+            weather.thunder_level = 0.5;
+        }
+
+        let (transport, peer) = tokio::io::duplex(1 << 20);
+        let (read, write) = tokio::io::split(transport);
+        let pending = PendingConnection::from_transport(
+            Box::new(read),
+            Box::new(write),
+            "127.0.0.1:25565".parse()?,
+            0,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(&server),
+        );
+        let profile = GameProfile {
+            id: Uuid::new_v4(),
+            name: "RainTest".into(),
+            properties: ArcSwap::from_pointee(vec![]),
+            profile_actions: None,
+        };
+        let mut client =
+            JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
+        client.connection_state.store(ConnectionState::Play);
+        client.start_outgoing_packet_task();
+        let player = Arc::new(Player::new(
+            Arc::new(ClientPlatform::Java(client)),
+            profile,
+            PlayerConfig::default(),
+            &world,
+            GameMode::Survival,
+        ));
+
+        world.send_world_info(&player);
+
+        let mut decoder = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer));
+        let wanted = CGameEvent::to_id(CURRENT_MC_VERSION);
+        let events = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut events = Vec::new();
+            while let Ok(packet) = decoder.get_raw_packet().await {
+                if packet.id == wanted {
+                    let mut cursor = &packet.payload[..];
+                    let event = cursor.get_u8().ok()?;
+                    let value = cursor.get_f32_be().ok()?;
+                    events.push((event, value));
+                    if event == GameEvent::ThunderLevelChange as u8 {
+                        return Some(events);
+                    }
+                }
+            }
+            None
+        })
+        .await
+        .map_err(|_| "no thunder level event after send_world_info")?
+        .ok_or("connection closed before the weather events")?;
+
+        assert!(events.contains(&(GameEvent::BeginRaining as u8, 0.0)));
+        assert!(events.contains(&(GameEvent::RainLevelChange as u8, 1.0)));
+        assert!(events.contains(&(GameEvent::ThunderLevelChange as u8, 0.5)));
 
         if let Some(client) = player.client.java() {
             client.close();
