@@ -6,6 +6,7 @@ mod peaceful_despawn;
 mod player_freed;
 mod plugin_passengers;
 mod rider_recenter;
+mod spectator_chunks;
 mod status_ping;
 mod teleport_recenter;
 
@@ -56,6 +57,10 @@ pub async fn run_bot_tests(
 
     if selected("teleport_recenter") {
         teleport_recenter::run_teleport_recenter_test(server, addr, summary_lines).await?;
+    }
+
+    if selected("spectator_chunks") {
+        spectator_chunks::run_spectator_chunks_test(server, addr, summary_lines).await?;
     }
 
     if selected("attack_event") {
