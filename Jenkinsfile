@@ -34,6 +34,13 @@ spec:
       image: nexus.gaspezia.lan/docker-all/rust:1.98-trixie
       command: ["sleep", "infinity"]
       tty: true
+      env:
+        # Cache cargo persistant (PVC pumpkin-cargo-cache, gaspezia-stacks) : les dependances du registre ne sont
+        # plus recompilees a chaque build (Backlogs#353). Cache jetable : s'il manque, le build repart a froid.
+        - { name: CARGO_HOME, value: /cache/cargo }
+        - { name: CARGO_TARGET_DIR, value: /cache/target }
+      volumeMounts:
+        - { name: cargo-cache, mountPath: /cache }
       resources:
         # Mesure 2026-11-10 : lien final (LTO fat) = 9,9 Go de RSS pour un seul processus. A 8Gi : OOMKilled (builds #2 a #4).
         # 2026-12-07 : apres la MAJ upstream le lien monte a 13,1 Go (OOMKilled a 12Gi). requests = limits (QoS garanti) :
@@ -51,6 +58,8 @@ spec:
         - { name: nexus-docker-config, mountPath: /kaniko/.docker }
         - { name: gaspezia-ca, mountPath: /kaniko/ssl/certs/additional-ca-cert-bundle.crt, subPath: ca.crt }
   volumes:
+    - name: cargo-cache
+      persistentVolumeClaim: { claimName: pumpkin-cargo-cache }
     - name: nexus-docker-config
       secret: { secretName: nexus-ci, items: [{ key: .dockerconfigjson, path: config.json }] }
     - name: gaspezia-ca
@@ -72,7 +81,7 @@ spec:
       steps {
         container('rust') {
           sh 'cargo build --release -p pumpkin --features plugin-v0_2'
-          sh 'ls -l target/release/pumpkin'
+          sh 'mkdir -p target/release && cp /cache/target/release/pumpkin target/release/pumpkin && ls -l target/release/pumpkin && du -sh /cache/target /cache/cargo'
         }
       }
     }
