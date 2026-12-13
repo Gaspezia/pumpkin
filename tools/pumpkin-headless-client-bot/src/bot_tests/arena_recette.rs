@@ -53,6 +53,7 @@ pub async fn run_arena_recette_tests(
     combat_mode_switch(server, addr, summary_lines).await?;
     arrow_on_one_heart(server, addr, summary_lines).await?;
     consume_slot_change(server, addr, summary_lines).await?;
+    consume_slot_change_to_other_potion(server, addr, summary_lines).await?;
     item_consume_at_the_end(server, addr, summary_lines).await?;
     Ok(())
 }
@@ -572,5 +573,102 @@ async fn consume_slot_change(
         return Err("consume_slot_change: the drunk potion is no longer intact".into());
     }
     summary_lines.push("[PASS] bot:consume_stops_on_slot_change".to_string());
+    Ok(())
+}
+
+/// Patch 74, vanilla `ServerGamePacketListenerImpl.handleSetCarriedItem`: when the selected slot
+/// changes while the main hand is in use, `stopUsingItem()` runs whatever the new slot holds. The
+/// player drinks, switches to a slot holding ANOTHER potion (same item type, so the check of
+/// patch 73 alone lets the drink go on) and keeps the right click: no event, no effect, and both
+/// potions are intact.
+async fn consume_slot_change_to_other_potion(
+    server: &Arc<Server>,
+    addr: SocketAddr,
+    summary_lines: &mut Vec<String>,
+) -> Result<(), String> {
+    use pumpkin_protocol::{
+        codec::var_int::VarInt,
+        java::server::play::{SSetHeldItem, SUseItem},
+    };
+
+    let (mut bot, player) = join(server, addr, "SwapPotionBot").await?;
+    let probe = Arc::new(ConsumeProbe {
+        mode: AtomicUsize::new(0),
+        fired: AtomicUsize::new(0),
+    });
+    server
+        .plugin_manager
+        .register_blocking::<PlayerItemConsumeEvent, _>(
+            probe.clone(),
+            EventPriority::Normal,
+            Some("slot_swap_potion_test".to_string()),
+        );
+    tick(server, 40).await;
+
+    player.inventory.set_selected_slot(0);
+    player
+        .inventory
+        .set_held_item(potion_stack_of(&Item::POTION, &Potion::SWIFTNESS));
+    player.inventory.set_selected_slot(1);
+    player
+        .inventory
+        .set_held_item(potion_stack_of(&Item::POTION, &Potion::STRENGTH));
+    player.inventory.set_selected_slot(0);
+
+    bot.send_packet(&SUseItem {
+        hand: VarInt(0),
+        sequence: VarInt(1),
+        yaw: 0.0,
+        pitch: 0.0,
+    })
+    .await?;
+    tick(server, 5).await;
+    if player
+        .living_entity
+        .item_in_use
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_none()
+    {
+        return Err("consume_slot_change_to_other_potion: the drink did not start".into());
+    }
+    bot.send_packet(&SSetHeldItem { slot: 1 }).await?;
+    tick(server, 60).await;
+
+    let fired = probe.fired.load(Ordering::SeqCst);
+    if fired != 0 {
+        return Err(format!(
+            "consume_slot_change_to_other_potion: {fired} consume event(s) after a slot change, expected none"
+        ));
+    }
+    if player.living_entity.has_effect(&StatusEffect::SPEED)
+        || player.living_entity.has_effect(&StatusEffect::STRENGTH)
+    {
+        return Err(
+            "consume_slot_change_to_other_potion: a potion effect applied after a slot change"
+                .into(),
+        );
+    }
+    if player
+        .living_entity
+        .item_in_use
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
+    {
+        return Err(
+            "consume_slot_change_to_other_potion: the use did not stop on the slot change".into(),
+        );
+    }
+    for slot in [0, 1] {
+        player.inventory.set_selected_slot(slot);
+        let potion = player.inventory.held_item();
+        if potion.item.id != Item::POTION.id || potion.item_count != 1 {
+            return Err(format!(
+                "consume_slot_change_to_other_potion: the potion of slot {slot} is no longer intact"
+            ));
+        }
+    }
+    summary_lines.push("[PASS] bot:consume_stops_on_slot_change_to_other_potion".to_string());
     Ok(())
 }
