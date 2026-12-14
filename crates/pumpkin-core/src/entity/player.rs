@@ -10794,4 +10794,39 @@ mod tests {
 
         assert_eq!(read_last_death_location(&nbt), None);
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn leaving_spectator_in_place_takes_chunk_tickets_again()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support::{java_sound_recipient, server};
+        use pumpkin_data::{
+            dimension::Dimension,
+            game_rules::{GameRule, GameRuleValue},
+        };
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = java_sound_recipient(&server, &world, "Spectator")?;
+        assert!(world.set_game_rule(
+            &GameRule::SpectatorsGenerateChunks,
+            GameRuleValue::Bool(false)
+        ));
+        let holds_view_ticket = || {
+            player
+                .held_chunk_tickets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some_and(|(_, view, _)| view.is_some())
+        };
+
+        assert!(player.set_gamemode(GameMode::Spectator));
+        crate::world::chunker::update_position(&player);
+        assert!(!holds_view_ticket());
+        assert!(player.set_gamemode(GameMode::Survival));
+        assert!(holds_view_ticket());
+
+        server.shutdown().await;
+        Ok(())
+    }
 }
