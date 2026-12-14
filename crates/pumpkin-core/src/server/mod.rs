@@ -79,6 +79,20 @@ pub use server_test_manager::{GameTestBatchReport, GameTestRetryOptions, GameTes
 
 use crate::data::advancement_data::AdvancementManager;
 
+/// Keeps a player listed in [`Server::enter_transit`] until dropped, whatever way the transfer ends.
+pub struct TransitGuard {
+    server: Arc<Server>,
+    player: Arc<Player>,
+}
+
+impl Drop for TransitGuard {
+    fn drop(&mut self) {
+        let mut transit = self.server.lock_transit();
+        transit.retain(|player| !Arc::ptr_eq(player, &self.player));
+        self.server.transit_epoch.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// Represents a Minecraft server instance.
 #[repr(C)]
 pub struct Server {
@@ -113,6 +127,11 @@ pub struct Server {
     pub item_registry: Arc<ItemRegistry>,
     /// Manages multiple worlds within the server.
     pub worlds: ArcSwap<Vec<Arc<World>>>,
+    /// Players in the middle of `Player::teleport_world`: already removed from the old world's list,
+    /// not yet in the new one. Lookups fall back on it so an online player is never missing.
+    transit_players: std::sync::Mutex<Vec<Arc<Player>>>,
+    /// Bumped each time a player enters or leaves transit: a lookup that raced a transfer reads again.
+    transit_epoch: std::sync::atomic::AtomicU64,
     /// All the dimensions that exist on the server.
     pub dimensions: Vec<Dimension>,
     /// Assigns unique IDs to containers.
@@ -368,6 +387,8 @@ impl Server {
             enchantment_manager: Arc::new(enchantment::EnchantmentManager::new()),
             map_id: level_info.load().map_id.into(),
             worlds: ArcSwap::from_pointee(vec![]),
+            transit_players: std::sync::Mutex::new(Vec::new()),
+            transit_epoch: std::sync::atomic::AtomicU64::new(0),
             dimensions,
             command_dispatcher,
             block_registry: block_registry.clone(),
@@ -1258,12 +1279,55 @@ impl Server {
     ///
     /// An `Option<Arc<Player>>` containing the player if found, or `None` if not found.
     pub fn get_player_by_name(&self, name: &str) -> Option<Arc<Player>> {
-        for world in self.worlds.load().iter() {
-            if let Some(player) = world.get_player_by_name(name) {
-                return Some(player);
+        self.read_consistently(
+            || {
+                self.worlds
+                    .load()
+                    .iter()
+                    .find_map(|world| world.get_player_by_name(name))
+                    .or_else(|| {
+                        self.transit_snapshot()
+                            .into_iter()
+                            .find(|player| player.gameprofile.name.eq_ignore_ascii_case(name))
+                    })
+            },
+            Option::is_some,
+        )
+    }
+
+    /// Marks `player` as in transit between two worlds until the returned guard is dropped, so the
+    /// server lookups keep finding it while it belongs to no world's list.
+    pub fn enter_transit(self: &Arc<Self>, player: &Arc<Player>) -> TransitGuard {
+        let mut transit = self.lock_transit();
+        transit.push(player.clone());
+        self.transit_epoch.fetch_add(1, Ordering::SeqCst);
+        drop(transit);
+        TransitGuard {
+            server: self.clone(),
+            player: player.clone(),
+        }
+    }
+
+    fn lock_transit(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Player>>> {
+        self.transit_players
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn transit_snapshot(&self) -> Vec<Arc<Player>> {
+        self.lock_transit().clone()
+    }
+
+    /// Reads the world lists, again if a transfer started or ended meanwhile and the read did not find
+    /// what it looked for: scanning world after world is not atomic against a player moving between them.
+    fn read_consistently<T>(&self, read: impl Fn() -> T, found: impl Fn(&T) -> bool) -> T {
+        loop {
+            let epoch = self.transit_epoch.load(Ordering::SeqCst);
+            let value = read();
+            if found(&value) || self.transit_epoch.load(Ordering::SeqCst) == epoch {
+                return value;
             }
         }
-        None
     }
 
     pub fn get_players_by_ip(&self, ip: IpAddr) -> Vec<Arc<Player>> {
@@ -1282,13 +1346,20 @@ impl Server {
 
     /// Returns all players from all worlds.
     pub fn get_all_players(&self) -> Vec<Arc<Player>> {
-        let mut players = Vec::<Arc<Player>>::new();
-
-        for world in self.worlds.load().iter() {
-            players.extend(world.players.load().iter().cloned());
-        }
-
-        players
+        self.read_consistently(
+            || {
+                let mut players = Vec::<Arc<Player>>::new();
+                for world in self.worlds.load().iter() {
+                    players.extend(world.players.load().iter().cloned());
+                }
+                // A player mid-transfer can sit in two lists of this read, or in none and in transit.
+                players.extend(self.transit_snapshot());
+                let mut seen = std::collections::HashSet::new();
+                players.retain(|player| seen.insert(player.gameprofile.id));
+                players
+            },
+            |_| false,
+        )
     }
 
     pub fn for_each_player<F>(&self, mut f: F)
@@ -1324,12 +1395,20 @@ impl Server {
     ///
     /// An `Option<Arc<Player>>` containing the player if found, or `None` if not found.
     pub fn get_player_by_uuid(&self, id: uuid::Uuid) -> Option<Arc<Player>> {
-        for world in self.worlds.load().iter() {
-            if let Some(player) = world.get_player_by_uuid(id) {
-                return Some(player);
-            }
-        }
-        None
+        self.read_consistently(
+            || {
+                self.worlds
+                    .load()
+                    .iter()
+                    .find_map(|world| world.get_player_by_uuid(id))
+                    .or_else(|| {
+                        self.transit_snapshot()
+                            .into_iter()
+                            .find(|player| player.gameprofile.id == id)
+                    })
+            },
+            Option::is_some,
+        )
     }
 
     /// Counts connected players across all worlds, excluding simulated players.
@@ -1340,18 +1419,10 @@ impl Server {
     ///
     /// The number of connected network players.
     pub fn get_player_count(&self) -> usize {
-        let mut count = 0;
-        for world in self.worlds.load().iter() {
-            count += world
-                .players
-                .load()
-                .iter()
-                .filter(|player| {
-                    !matches!(player.client.as_ref(), ClientPlatform::SimulatedPlayer(_))
-                })
-                .count();
-        }
-        count
+        self.get_all_players()
+            .iter()
+            .filter(|player| !matches!(player.client.as_ref(), ClientPlatform::SimulatedPlayer(_)))
+            .count()
     }
 
     /// Similar to [`Server::get_player_count`] >= n, but may be more efficient since it stops its iteration through all worlds as soon as n players were found.
