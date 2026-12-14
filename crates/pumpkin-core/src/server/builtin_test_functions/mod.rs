@@ -21,6 +21,7 @@ mod furnace_smelting;
 mod ghast;
 mod goat;
 mod golems;
+mod hunger;
 mod lamps_bulbs_and_noteblocks_extended;
 mod leashed_bucket;
 mod loot_tables;
@@ -96,6 +97,7 @@ pub fn ensure_builtin_test_functions_registered() {
         register_test_function("pumpkin:fox_defends_trusted_player_from_wind_charge", fox::test_fox_defends_trusted_player_from_wind_charge);
         register_test_function("pumpkin:ghast_dies_to_reflected_fireball", ghast::test_ghast_dies_to_reflected_fireball);
         register_test_function("pumpkin:ghast_does_not_fly_into_the_ground", ghast::test_ghast_does_not_fly_into_the_ground);
+        register_test_function("pumpkin:hunger_tick_cancelled_food_change", hunger::test_hunger_tick_cancelled_food_change);
         register_test_function("pumpkin:goat_milking_adult_and_baby", goat::test_goat_milking_adult_and_baby);
         register_test_function("pumpkin:goat_rams_target_with_damage_and_knockback", goat::test_goat_rams_target_with_damage_and_knockback);
         register_test_function("pumpkin:goat_snaps_horn_on_block", goat::test_goat_snaps_horn_on_block);

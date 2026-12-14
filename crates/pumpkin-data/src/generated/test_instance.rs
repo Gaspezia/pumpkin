@@ -318,6 +318,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:hopper_unlocks_when_redstone_removed" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/hopper_unlocks_when_redstone_removed.json"
         )),
+        "pumpkin:hunger_tick_cancelled_food_change" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/hunger_tick_cancelled_food_change.json"
+        )),
         "pumpkin:impulse_command_block_setblock_on_power" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/impulse_command_block_setblock_on_power.json"
         )),
@@ -867,6 +870,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:hopper_pushes_sideways_into_barrel",
         "pumpkin:hopper_transfers_to_chest",
         "pumpkin:hopper_unlocks_when_redstone_removed",
+        "pumpkin:hunger_tick_cancelled_food_change",
         "pumpkin:impulse_command_block_setblock_on_power",
         "pumpkin:inline_environment",
         "pumpkin:iron_bars_and_glass_pane_connections",
