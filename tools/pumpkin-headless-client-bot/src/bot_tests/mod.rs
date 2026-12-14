@@ -5,6 +5,7 @@ mod hunger_events;
 mod login_and_movement;
 mod peaceful_despawn;
 mod player_freed;
+mod player_lookup_transit;
 mod plugin_passengers;
 mod rider_recenter;
 mod spectator_chunks;
@@ -86,6 +87,10 @@ pub async fn run_bot_tests(
 
     if selected("embedded_stop") {
         embedded_stop::run_embedded_stop_test(summary_lines).await?;
+    }
+
+    if selected("player_lookup_transit") {
+        player_lookup_transit::run_player_lookup_transit_test(server, addr, summary_lines).await?;
     }
 
     Ok(())

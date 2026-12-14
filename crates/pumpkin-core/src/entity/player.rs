@@ -5274,6 +5274,9 @@ impl Player {
 
                 self.reset_mining();
                 self.set_client_loaded(false);
+                // Between the removal and the push the player is in no world's list: the guard keeps
+                // the server lookups finding it, and drops on every way out (early return, panic).
+                let transit = server.enter_transit(self);
                 let Some(player) = current_world.remove_player(self, false).await else {
                     return;
                 };
@@ -5282,6 +5285,7 @@ impl Player {
                     new_list.push(player.clone());
                     new_list
                 });
+                drop(transit);
                 self.unload_watched_chunks(&current_world).await;
 
                 self.change_world_chunks(&current_world.level, &new_world);
