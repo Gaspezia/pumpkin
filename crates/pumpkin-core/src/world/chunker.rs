@@ -61,7 +61,20 @@ pub fn update_position(player: &Arc<Player>) {
     let view_distance = get_view_distance(player);
     let new_cylindrical = Cylindrical::new(new_chunk_center, view_distance);
 
-    if old_cylindrical == new_cylindrical {
+    // Entering or leaving spectator mode in place changes the tickets, not the section.
+    let generates_chunks = !player.is_spectator()
+        || world
+            .level_info
+            .load()
+            .game_rules
+            .spectators_generate_chunks;
+    let tickets_changed = player
+        .held_chunk_tickets
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some_and(|(_, view, _)| view.is_some() != generates_chunks);
+
+    if old_cylindrical == new_cylindrical && !tickets_changed {
         return;
     }
 
@@ -93,20 +106,13 @@ pub fn update_position(player: &Arc<Player>) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-    let is_spectator = player.is_spectator();
-    let spectators_generate_chunks = world
-        .level_info
-        .load()
-        .game_rules
-        .spectators_generate_chunks;
-
-    let new_view_level = (!is_spectator || spectators_generate_chunks).then(|| {
+    let new_view_level = generates_chunks.then(|| {
         pumpkin_world::chunk_system::ChunkLoading::get_level_from_view_distance(
             u8::from(view_distance) + 1,
         )
     });
 
-    let new_sim_level = (!is_spectator || spectators_generate_chunks).then(|| {
+    let new_sim_level = generates_chunks.then(|| {
         let sim_dist = world.server.upgrade().map_or(16, |s| {
             s.advanced_config.networking.java.simulation_distance.get()
         });

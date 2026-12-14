@@ -6643,6 +6643,11 @@ impl Player {
             },
         );
 
+        // Chunk tickets only follow position changes here, so refresh them when spectator mode toggles.
+        if (event.previous_gamemode == GameMode::Spectator) != (gamemode == GameMode::Spectator) {
+            self.update_chunk_tickets_for_gamemode();
+        }
+
         true
     }
 
