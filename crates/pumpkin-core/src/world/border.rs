@@ -26,7 +26,7 @@ pub struct Worldborder {
     pub warning_time: i32,
     pub damage_per_block: f32,
     pub buffer: f32,
-    /// Debut de la transition de taille en cours (`speed` ticks) ; `None` hors transition.
+    /// Start of the running size transition (`speed` ticks); `None` outside a transition.
     lerp_start: Option<Instant>,
 }
 
@@ -56,7 +56,7 @@ impl Worldborder {
         }
     }
 
-    /// Diametre a `elapsed_ms` apres le debut de la transition (vanilla `MovingBorderExtent.getSize`).
+    /// Diameter `elapsed_ms` after the start of the transition (vanilla `MovingBorderExtent.getSize`).
     #[must_use]
     pub fn diameter_at(&self, elapsed_ms: u64) -> f64 {
         if self.speed <= 0 {
@@ -66,7 +66,7 @@ impl Worldborder {
         self.old_diameter + (self.new_diameter - self.old_diameter) * t
     }
 
-    /// Diametre courant : la bordure se reduit cote serveur au rythme que le client dessine.
+    /// Current diameter: the server shrinks the border at the pace the client draws it.
     #[must_use]
     pub fn diameter(&self) -> f64 {
         self.lerp_start.map_or(self.new_diameter, |start| {
@@ -74,7 +74,7 @@ impl Worldborder {
         })
     }
 
-    /// Ticks restants de la transition (`getLerpTime`), arrondis au-dessus, 0 hors transition.
+    /// Remaining ticks of the transition (`getLerpTime`), rounded up, 0 outside a transition.
     #[must_use]
     pub fn lerp_remaining_ticks(&self) -> i64 {
         self.lerp_start.map_or(0, |start| {
@@ -131,7 +131,7 @@ impl Worldborder {
     }
 
     pub fn set_diameter(&mut self, world: &World, diameter: f64, speed: Option<i64>) {
-        // Vanilla `lerpSizeBetween(getSize(), ...)` : on part de la taille courante, pas de la cible precedente.
+        // Vanilla `lerpSizeBetween(getSize(), ...)`: start from the current size, not from the previous target.
         let current = self.diameter();
         self.new_diameter = diameter;
         self.speed = speed.unwrap_or(0);
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(border.diameter_at(15_000), 175.0);
         assert_eq!(border.diameter_at(30_000), 100.0);
         assert_eq!(border.diameter_at(90_000), 100.0);
-        // Sans transition (`speed` 0), la cible est immediate.
+        // Without a transition (`speed` 0), the target applies at once.
         border.speed = 0;
         assert_eq!(border.diameter_at(5), 100.0);
     }
