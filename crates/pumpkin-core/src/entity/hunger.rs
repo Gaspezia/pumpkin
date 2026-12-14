@@ -41,6 +41,7 @@ impl HungerManager {
 
         let mut needs_sync = false;
         let mut heal_amount = 0.0;
+        let mut regen_exhaustion = 0.0;
         let mut damage_amount = 0.0;
 
         if exhaustion > EXHAUSTION_COST {
@@ -48,7 +49,16 @@ impl HungerManager {
             if saturation > 0.0 {
                 saturation = (saturation - 1.0).max(0.0);
             } else if difficulty != Difficulty::Peaceful {
-                level = level.saturating_sub(1);
+                // The event can change the hunger state, so store before and reload after.
+                self.exhaustion.store(exhaustion);
+                if let Some(new_level) =
+                    player.fire_food_level_change_event(level.saturating_sub(1))
+                {
+                    self.level.store(new_level);
+                }
+                level = self.level.load();
+                saturation = self.saturation.load();
+                exhaustion = self.exhaustion.load();
             }
             needs_sync = true;
         }
@@ -58,7 +68,7 @@ impl HungerManager {
             if timer >= 10 {
                 let cost = saturation.min(6.0);
                 heal_amount = cost / 6.0;
-                exhaustion = (exhaustion + cost).min(MAX_EXHAUSTION);
+                regen_exhaustion = cost;
                 timer = 0;
                 needs_sync = true;
             }
@@ -66,7 +76,7 @@ impl HungerManager {
             timer += 1;
             if timer >= 80 {
                 heal_amount = 1.0;
-                exhaustion = (exhaustion + 6.0).min(MAX_EXHAUSTION);
+                regen_exhaustion = 6.0;
                 timer = 0;
                 needs_sync = true;
             }
@@ -99,6 +109,12 @@ impl HungerManager {
         }
         if heal_amount > 0.0 {
             player.heal_naturally(heal_amount);
+        }
+        // FoodData.tick adds this without the invulnerability check of causeFoodExhaustion.
+        if regen_exhaustion > 0.0
+            && let Some(regen_exhaustion) = player.fire_exhaustion_event(regen_exhaustion)
+        {
+            self.add_exhaustion(regen_exhaustion);
         }
         if damage_amount > 0.0 {
             player

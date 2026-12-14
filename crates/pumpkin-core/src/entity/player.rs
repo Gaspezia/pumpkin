@@ -5974,6 +5974,13 @@ impl Player {
         {
             return;
         }
+        if let Some(exhaustion) = self.fire_exhaustion_event(exhaustion) {
+            self.hunger_manager.add_exhaustion(exhaustion);
+        }
+    }
+
+    /// Fires `EntityExhaustionEvent` and returns the exhaustion to add, or `None` if a plugin cancelled it.
+    pub fn fire_exhaustion_event(&self, exhaustion: f32) -> Option<f32> {
         let mut exhaustion_event =
             crate::plugin::api::events::entity::entity_exhaustion::EntityExhaustionEvent::new(
                 self.entity_id(),
@@ -5984,11 +5991,7 @@ impl Player {
                 .plugin_manager
                 .fire_blocking(&server, exhaustion_event);
         }
-        if exhaustion_event.cancelled {
-            return;
-        }
-        self.hunger_manager
-            .add_exhaustion(exhaustion_event.exhaustion);
+        (!exhaustion_event.cancelled).then_some(exhaustion_event.exhaustion)
     }
 
     pub fn heal(&self, additional_health: f32) {
@@ -6226,7 +6229,8 @@ impl Player {
         self.hunger_manager.level.load()
     }
 
-    pub fn set_food_level(&self, food_level: u8) {
+    /// Fires `FoodLevelChangeEvent` and returns the level to apply, or `None` if a plugin cancelled it.
+    pub fn fire_food_level_change_event(&self, food_level: u8) -> Option<u8> {
         let mut food_event =
             crate::plugin::api::events::entity::food_level_change::FoodLevelChangeEvent::new(
                 self.living_entity.entity.entity_id,
@@ -6235,10 +6239,14 @@ impl Player {
         if let Some(server) = self.world().server.upgrade() {
             food_event = server.plugin_manager.fire_blocking(&server, food_event);
         }
-        if food_event.cancelled {
+        (!food_event.cancelled).then_some(food_event.food_level)
+    }
+
+    pub fn set_food_level(&self, food_level: u8) {
+        let Some(food_level) = self.fire_food_level_change_event(food_level) else {
             return;
-        }
-        self.hunger_manager.set_level(food_event.food_level);
+        };
+        self.hunger_manager.set_level(food_level);
         self.send_health();
     }
 
