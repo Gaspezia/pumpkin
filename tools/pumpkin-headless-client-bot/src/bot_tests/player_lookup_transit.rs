@@ -38,6 +38,9 @@ struct Counters {
     in_all: AtomicUsize,
     count_off: AtomicUsize,
     host_calls: AtomicUsize,
+    /// World change under way (`usize::MAX` once the loop is over) when the first lookup failed.
+    first_miss_at: AtomicUsize,
+    progress: AtomicUsize,
 }
 
 /// What a plugin does on a player it just looked up: the host calls on its `Arc<Player>`.
@@ -57,6 +60,14 @@ fn host_calls(player: &Player) {
     );
 }
 
+fn note_miss(counters: &Counters) {
+    let at = counters.progress.load(Ordering::SeqCst);
+    let _ =
+        counters
+            .first_miss_at
+            .compare_exchange(usize::MAX, at, Ordering::SeqCst, Ordering::SeqCst);
+}
+
 fn spin(server: &Arc<Server>, id: Uuid, stop: &AtomicBool, counters: &Counters) {
     while !stop.load(Ordering::Relaxed) {
         counters.lookups.fetch_add(1, Ordering::Relaxed);
@@ -64,10 +75,12 @@ fn spin(server: &Arc<Server>, id: Uuid, stop: &AtomicBool, counters: &Counters) 
             host_calls(&player);
             counters.host_calls.fetch_add(1, Ordering::Relaxed);
         } else {
+            note_miss(counters);
             counters.missing.fetch_add(1, Ordering::Relaxed);
             counters.by_uuid.fetch_add(1, Ordering::Relaxed);
         }
         if server.get_player_by_name(BOT_NAME).is_none() {
+            note_miss(counters);
             counters.missing.fetch_add(1, Ordering::Relaxed);
             counters.by_name.fetch_add(1, Ordering::Relaxed);
         }
@@ -78,6 +91,7 @@ fn spin(server: &Arc<Server>, id: Uuid, stop: &AtomicBool, counters: &Counters) 
             .count();
         match listed {
             0 => {
+                note_miss(counters);
                 counters.in_all.fetch_add(1, Ordering::Relaxed);
                 counters.missing.fetch_add(1, Ordering::Relaxed)
             }
@@ -116,7 +130,10 @@ pub async fn run_player_lookup_transit_test(
     let spawn = player.get_entity().pos.load();
 
     let stop = Arc::new(AtomicBool::new(false));
-    let counters = Arc::new(Counters::default());
+    let counters = Arc::new(Counters {
+        first_miss_at: AtomicUsize::new(usize::MAX),
+        ..Counters::default()
+    });
     let spinners: Vec<_> = (0..2)
         .map(|_| {
             let (server, stop, counters) = (server.clone(), stop.clone(), counters.clone());
@@ -130,25 +147,28 @@ pub async fn run_player_lookup_transit_test(
             .teleport_world(target.clone(), spawn, None, None)
             .await;
         server.tick();
+        counters.progress.store(i + 1, Ordering::SeqCst);
     }
+    counters.progress.store(usize::MAX - 1, Ordering::SeqCst);
     stop.store(true, Ordering::Relaxed);
-    reader.abort();
     for spinner in spinners {
         spinner
             .join()
             .map_err(|_| "a lookup thread panicked on a player in transit".to_string())?;
     }
+    reader.abort();
 
     let missing = counters.missing.load(Ordering::Relaxed);
     let duplicated = counters.duplicated.load(Ordering::Relaxed);
     let count_off = counters.count_off.load(Ordering::Relaxed);
     if missing != 0 || duplicated != 0 || count_off != 0 {
         return Err(format!(
-            "player_lookup_transit: {missing} lookup(s) lost the online player (uuid {}, name {}, all players {}), {duplicated} listed it twice, {count_off} wrong player counts, out of {} rounds of lookups ({ROUND_TRIPS} world changes)",
+            "player_lookup_transit: {missing} lookup(s) lost the online player (uuid {}, name {}, all players {}), {duplicated} listed it twice, {count_off} wrong player counts, out of {} rounds of lookups ({ROUND_TRIPS} world changes), first failure during world change {} (MAX-1 = after the loop)",
             counters.by_uuid.load(Ordering::Relaxed),
             counters.by_name.load(Ordering::Relaxed),
             counters.in_all.load(Ordering::Relaxed),
-            counters.lookups.load(Ordering::Relaxed)
+            counters.lookups.load(Ordering::Relaxed),
+            counters.first_miss_at.load(Ordering::SeqCst)
         ));
     }
 
