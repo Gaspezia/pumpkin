@@ -4094,6 +4094,12 @@ impl Player {
     /// block of `#minecraft:fall_damage_resetting` resets the fall distance, even when the
     /// player does not end inside it.
     fn reset_fall_distance_along_move(&self, movement: Vector3<f64>) {
+        /// The squared length vanilla `handleMovePlayer` accepts per packet. Moves are not bounded
+        /// here, and a forged one would walk millions of blocks.
+        const MAX_WALKED_MOVE_SQUARED: f64 = 100.0;
+        if movement.length_squared() > MAX_WALKED_MOVE_SQUARED {
+            return;
+        }
         let entity = &self.living_entity.entity;
         let to = entity.pos.load();
         let from = to - movement;
