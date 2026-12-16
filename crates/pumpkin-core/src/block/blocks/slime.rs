@@ -8,7 +8,13 @@ pub struct SlimeBlock;
 
 impl BlockBehaviour for SlimeBlock {
     fn on_landed_upon(&self, args: OnLandedUponArgs<'_>) {
-        if !args.entity.get_entity().is_sneaking() {
+        // Vanilla `SlimeBlock.fallOn`: a sneaking entity takes the plain `Block.fallOn` damage.
+        if args.entity.get_entity().is_sneaking() {
+            let reduced_fall_distance =
+                args.fall_distance * f64::from(1.0 - args.block.fall_distance_reduction);
+            args.entity
+                .cause_fall_damage(args.entity, reduced_fall_distance, 1.0);
+        } else {
             args.entity
                 .cause_fall_damage(args.entity, args.fall_distance, 0.0);
         }

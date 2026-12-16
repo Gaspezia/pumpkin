@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::entity::ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_tag};
+use crate::entity::ai::control::ghast_move_control::for_each_block_intersected_between;
 use crate::entity::attributes::{Modifier, ModifierOperation};
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
@@ -4089,6 +4090,34 @@ impl Player {
         }
     }
 
+    /// Vanilla `ServerPlayer.fallDamageResettingHack`: a downward move that passes through a
+    /// block of `#minecraft:fall_damage_resetting` resets the fall distance, even when the
+    /// player does not end inside it.
+    fn reset_fall_distance_along_move(&self, movement: Vector3<f64>) {
+        /// The squared length vanilla `handleMovePlayer` accepts per packet. Moves are not bounded
+        /// here, and a forged one would walk millions of blocks.
+        const MAX_WALKED_MOVE_SQUARED: f64 = 100.0;
+        if movement.length_squared() > MAX_WALKED_MOVE_SQUARED {
+            return;
+        }
+        let entity = &self.living_entity.entity;
+        let to = entity.pos.load();
+        let from = to - movement;
+        let world = self.world();
+        for_each_block_intersected_between(from, to, &entity.bounding_box.load(), |pos| {
+            let (block, state) = world.get_block_and_state(&pos);
+            if block.has_tag(&tag::Block::MINECRAFT_FALL_DAMAGE_RESETTING) {
+                let shape = world
+                    .block_registry
+                    .get_inside_collision_shape(block, &world, state, &pos);
+                if shape.at_pos(pos).clip(from, to).is_some() {
+                    entity.fall_distance.store(0.0);
+                }
+            }
+            true
+        });
+    }
+
     /// Vanilla `doCheckFallDamage` from the move handlers of both editions, plus the
     /// glide wall check vanilla runs in its server travel.
     pub fn do_check_fall_damage(
@@ -4127,6 +4156,9 @@ impl Player {
             );
             self.spawn_extra_particles_on_fall
                 .store(false, Ordering::Relaxed);
+        }
+        if movement.y < 0.0 {
+            self.reset_fall_distance_along_move(movement);
         }
         // Fall damage comes with the move packet, the glide wall damage with the tick after it
         self.living_entity.fall(self, movement.y, on_ground);

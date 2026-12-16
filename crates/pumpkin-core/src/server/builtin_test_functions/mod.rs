@@ -15,6 +15,7 @@ mod dispensers_and_droppers_extended;
 mod doors_and_gates;
 mod doors_trapdoors_gates_variants;
 mod entities_and_ai;
+mod fall_damage;
 mod fluids_and_sponge;
 mod fox;
 mod furnace_smelting;
@@ -104,6 +105,8 @@ pub fn ensure_builtin_test_functions_registered() {
         register_test_function("pumpkin:simulated_player_lifecycle", simulated_player::test_simulated_player_lifecycle);
         register_test_function("pumpkin:simulated_player_actions", simulated_player::test_simulated_player_actions);
         register_test_function("pumpkin:simulated_player_is_ephemeral", simulated_player::test_simulated_player_is_ephemeral);
+        register_test_function("pumpkin:fall_damage_beside_cushioning_blocks", fall_damage::test_fall_damage_beside_cushioning_blocks);
+        register_test_function("pumpkin:fall_damage_cushioning_blocks", fall_damage::test_fall_damage_cushioning_blocks);
         register_test_function("pumpkin:world_block_use_and_break", world_interaction::test_world_block_use_and_break);
         register_test_function("pumpkin:shulker_box_open_blocked", world_interaction::test_shulker_box_open_blocked);
         register_test_function("pumpkin:leashed_bucket_pickup_respects_unleash", leashed_bucket::test_leashed_bucket_pickup_respects_unleash);

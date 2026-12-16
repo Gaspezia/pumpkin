@@ -3113,6 +3113,10 @@ impl Entity {
             };
 
             if bounding_box.intersects(&collision_shape.at_pos(pos)) {
+                // Vanilla `Entity.onInsideBlock`
+                if block.has_tag(&tag::Block::MINECRAFT_FALL_DAMAGE_RESETTING) {
+                    self.fall_distance.store(0.0);
+                }
                 if block == &Block::POWDER_SNOW {
                     self.is_in_powder_snow.store(true, Relaxed);
                 }
