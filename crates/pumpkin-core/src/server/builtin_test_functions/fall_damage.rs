@@ -101,16 +101,12 @@ pub(super) async fn test_fall_damage_beside_cushioning_blocks(
     test.start_sequence()
         .then_idle(2)
         .then_execute(move |test| {
-            let lost = lost.clone();
-            async move {
-                for (label, health) in lost {
-                    test.assert_true(
-                        health > 0.0,
-                        format!("A 10 block fall next to {label} did no damage"),
-                    )?;
-                }
-                Ok(())
-            }
+            let failures: Vec<String> = lost
+                .iter()
+                .filter(|(_, health)| *health <= 0.0)
+                .map(|(label, _)| format!("a 10 block fall next to {label} did no damage"))
+                .collect();
+            async move { test.assert_true(failures.is_empty(), failures.join("; ")) }
         })
         .then_succeed();
     Ok(())
@@ -153,20 +149,25 @@ pub(super) async fn test_fall_damage_cushioning_blocks(
 
     test.start_sequence()
         .then_idle(2)
-        .then_execute(move |test| async move {
-            test.assert_true(slime <= 0.0, "Landing on a slime did damage")?;
-            test.assert_true(powder_snow <= 0.0, "Landing on powder snow did damage")?;
-            test.assert_true(
-                hay > 0.0 && hay < sneaking_on_slime,
-                "Hay did not reduce the fall damage",
-            )?;
-            test.assert_true(
-                sneaking_on_slime > 0.0,
-                "A sneaking player was cushioned by a slime",
-            )?;
-            test.assert_true(cobweb <= 0.0, "Falling through a cobweb did damage")?;
-            test.assert_true(ladder <= 0.0, "Falling through a ladder did damage")?;
-            test.assert_true(water <= 0.0, "Landing in water did damage")
+        .then_execute(move |test| {
+            let expectations = [
+                (slime <= 0.0, "landing on a slime did damage"),
+                (powder_snow <= 0.0, "landing on powder snow did damage"),
+                (hay > 0.0 && hay < 5.0, "hay did not reduce the fall damage"),
+                (
+                    sneaking_on_slime > 0.0,
+                    "a sneaking player was cushioned by a slime",
+                ),
+                (cobweb <= 0.0, "falling through a cobweb did damage"),
+                (ladder <= 0.0, "falling through a ladder did damage"),
+                (water <= 0.0, "landing in water did damage"),
+            ];
+            let failures: Vec<&str> = expectations
+                .iter()
+                .filter(|(holds, _)| !holds)
+                .map(|(_, message)| *message)
+                .collect();
+            async move { test.assert_true(failures.is_empty(), failures.join("; ")) }
         })
         .then_succeed();
     Ok(())
