@@ -231,6 +231,12 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:end_portal_frame_and_respawn_anchor_comparators" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/end_portal_frame_and_respawn_anchor_comparators.json"
         )),
+        "pumpkin:fall_damage_beside_cushioning_blocks" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/fall_damage_beside_cushioning_blocks.json"
+        )),
+        "pumpkin:fall_damage_cushioning_blocks" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/fall_damage_cushioning_blocks.json"
+        )),
         "pumpkin:falling_concrete_powder_and_anvil_land" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/falling_concrete_powder_and_anvil_land.json"
         )),
@@ -793,6 +799,8 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:dropper_drops_bucket_as_item_entity",
         "pumpkin:dropper_transfers_into_hopper_and_barrel",
         "pumpkin:end_portal_frame_and_respawn_anchor_comparators",
+        "pumpkin:fall_damage_beside_cushioning_blocks",
+        "pumpkin:fall_damage_cushioning_blocks",
         "pumpkin:falling_concrete_powder_and_anvil_land",
         "pumpkin:falling_gravel_and_red_sand_land",
         "pumpkin:falling_sand_lands",
