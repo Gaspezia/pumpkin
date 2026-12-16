@@ -169,7 +169,7 @@ fn compute_t(sign: i32, t_delta: f64, from_corner: f64) -> f64 {
     }
 }
 
-fn for_each_block_intersected_between<F>(
+pub(crate) fn for_each_block_intersected_between<F>(
     from: Vector3<f64>,
     to: Vector3<f64>,
     aabb_at_target: &BoundingBox,
