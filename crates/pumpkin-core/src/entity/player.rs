@@ -5280,12 +5280,6 @@ impl Player {
                 let Some(player) = current_world.remove_player(self, false).await else {
                     return;
                 };
-               new_world.players.rcu(|current_list| {
-                    let mut new_list = (**current_list).clone();
-                    new_list.push(player.clone());
-                    new_list
-                });
-                drop(transit);
                 self.unload_watched_chunks(&current_world).await;
 
                 self.change_world_chunks(&current_world.level, &new_world);
@@ -5319,7 +5313,8 @@ impl Player {
                                 last_death_location,
                                 VarInt(self.get_entity().portal_cooldown.load(Ordering::Relaxed) as i32),
                                 new_world.sea_level.into(),
-                            ),
+                            )
+                            .with_world_name(new_world.world_key()),
                             CRespawn::KEEP_ALL_DATA,
                         );
                         if let Ok(data) = java.serialize_packet(&packet) {
@@ -5352,6 +5347,15 @@ impl Player {
                     ClientPlatform::SimulatedPlayer(_) => {}
                 }
 
+                // Listed only now: a tracked entity pairs with the players of the world's list, and
+                // a spawn sent before the `CRespawn` is lost when the client rebuilds its world.
+                new_world.players.rcu(|current_list| {
+                    let mut new_list = (**current_list).clone();
+                    new_list.push(player.clone());
+                    new_list
+                });
+                drop(transit);
+
                 self.send_permission_lvl_update();
 
                 player.get_entity().set_pos(position);
@@ -5372,6 +5376,8 @@ impl Player {
                 self.send_health();
 
                 new_world.send_world_info(&player);
+                // The client keeps its tick state in the world it just rebuilt
+                server.tick_rate_manager.update_joining_player(&player).await;
                 new_world.send_center_chunk(&player).await;
 
                 player.request_teleport(position, yaw, pitch);
@@ -6244,7 +6250,7 @@ impl Player {
             .last_death_location
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((
-            ResourceLocation::from(self.world().dimension.minecraft_name),
+            ResourceLocation::from(self.world().world_key()),
             BlockPos::floored_v(self.position()),
         ));
 
@@ -6857,7 +6863,7 @@ impl Player {
             if let Some(tracker) = stack.get_data_component::<LodestoneTrackerImpl>()
                 && tracker.tracked
                 && let Some(target) = &tracker.target
-                && target.dimension == world.dimension.minecraft_name
+                && target.dimension == world.world_key()
             {
                 let pos = BlockPos::new(target.x, target.y, target.z);
                 if world.level.is_chunk_loaded(&pos.chunk_position())

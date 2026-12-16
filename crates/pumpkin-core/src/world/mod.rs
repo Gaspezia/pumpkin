@@ -297,6 +297,7 @@ impl PumpkinError for GetBlockError {
 pub struct World {
     /// Represents the World's Unique Identifier
     pub uuid: Uuid,
+    announced_key: std::sync::OnceLock<String>,
     /// The underlying level, responsible for chunk management and terrain generation.
     pub level: Arc<Level>,
     pub level_info: Arc<ArcSwap<LevelData>>,
@@ -516,6 +517,7 @@ impl World {
 
         Self {
             uuid: Uuid::new_v4(),
+            announced_key: std::sync::OnceLock::new(),
             level,
             level_info,
             players: ArcSwap::new(Arc::new(Vec::new())),
@@ -775,6 +777,19 @@ impl World {
             .upgrade()
             .map(|s| s.advanced_config.world.lighting)
             .unwrap_or_default()
+    }
+
+    /// The key clients know this world by, fixed when the world joins the server.
+    #[must_use]
+    pub fn world_key(&self) -> String {
+        self.announced_key
+            .get()
+            .cloned()
+            .unwrap_or_else(|| self.dimension.minecraft_name.to_string())
+    }
+
+    pub(crate) fn set_world_key(&self, key: String) {
+        let _ = self.announced_key.set(key);
     }
 
     /// Get the world folder name (e.g., `world`, `world_nether`, `world_the_end`).
@@ -4123,11 +4138,17 @@ impl World {
         player: &Arc<Player>,
         server: &Arc<Server>,
     ) {
-        let dimensions: Vec<ResourceLocation> = server
+        let mut dimensions: Vec<ResourceLocation> = server
             .dimensions
             .iter()
             .map(|d| ResourceLocation::from(d.minecraft_name))
             .collect();
+        for world in server.worlds.load().iter() {
+            let key = ResourceLocation::from(world.world_key());
+            if !dimensions.contains(&key) {
+                dimensions.push(key);
+            }
+        }
 
         // This code follows the vanilla packet order
         let entity_id = player.entity_id();
@@ -4188,7 +4209,8 @@ impl World {
                     last_death_location,
                     VarInt(player.get_entity().portal_cooldown.load(Ordering::Relaxed) as i32),
                     self.sea_level.into(),
-                ),
+                )
+                .with_world_name(self.world_key()),
                 server.advanced_config.networking.java.online_mode,
                 // This should stay true even when reports are disabled.
                 // It prevents the annoying popup when joining the server.
@@ -4573,7 +4595,7 @@ impl World {
                 spawn_block_pos,
                 yaw,
                 pitch,
-                self.dimension.minecraft_name.to_owned(),
+                self.world_key(),
             ))
             .await;
 
@@ -5114,7 +5136,8 @@ impl World {
                     last_death_location,
                     VarInt(player.get_entity().portal_cooldown.load(Ordering::Relaxed) as i32),
                     target_world.sea_level.into(),
-                ),
+                )
+                .with_world_name(target_world.world_key()),
                 data_kept,
             ))
             .await;
@@ -5134,12 +5157,7 @@ impl World {
         };
         player
             .send_packet_now_editioned(
-                &CPlayerSpawnPosition::new(
-                    spawn_block_pos,
-                    yaw,
-                    pitch,
-                    target_world.dimension.minecraft_name.to_string(),
-                ),
+                &CPlayerSpawnPosition::new(spawn_block_pos, yaw, pitch, target_world.world_key()),
                 &pumpkin_protocol::bedrock::client::CSetSpawnPosition {
                     spawn_position_type:
                         pumpkin_protocol::bedrock::client::SpawnPositionType::WorldRespawn,
@@ -5184,6 +5202,10 @@ impl World {
 
         // Load chunks and send world info FIRST (before teleport packet)
         target_world.send_world_info(player);
+        // The client keeps its tick state in the world it just rebuilt
+        if let Some(server) = self.server.upgrade() {
+            server.tick_rate_manager.update_joining_player(player).await;
+        }
         target_world.send_center_chunk(player).await;
 
         // Send teleport packet after at least the center chunk was delivered

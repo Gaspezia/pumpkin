@@ -11,6 +11,7 @@ mod rider_recenter;
 mod spectator_chunks;
 mod status_ping;
 mod teleport_recenter;
+mod world_key;
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -58,6 +59,10 @@ pub async fn run_bot_tests(
 
     if selected("teleport_recenter") {
         teleport_recenter::run_teleport_recenter_test(server, addr, summary_lines).await?;
+    }
+
+    if selected("world_key") {
+        world_key::run_world_key_test(server, addr, summary_lines).await?;
     }
 
     if selected("spectator_chunks") {

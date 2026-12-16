@@ -536,6 +536,7 @@ impl Server {
             ));
             let portal: Arc<dyn WorldPortalExt> = Arc::new(WorldPortal(world.clone()));
             level.world_portal.store(Arc::new(Some(portal)));
+            Self::assign_world_key(&world, &worlds_vec);
             worlds_vec.push(world);
         }
 
@@ -587,6 +588,43 @@ impl Server {
             })
     }
 
+    /// Fixes the key clients know `world` by, once: the first world of a dimension keeps the
+    /// dimension's own name; the others are named after their folder (`minecraft:<lowercase
+    /// name>`, like Paper) and unique among `existing`, so the client rebuilds its world when
+    /// moving between two worlds of one dimension.
+    fn assign_world_key(world: &World, existing: &[Arc<World>]) {
+        let dimension = world.dimension.minecraft_name;
+        let key = if existing
+            .iter()
+            .all(|other| other.dimension.minecraft_name != dimension)
+        {
+            dimension.to_string()
+        } else {
+            let name: String = world
+                .get_world_name()
+                .to_lowercase()
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.')
+                    {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let base = format!("minecraft:{name}");
+            let mut key = base.clone();
+            let mut n = 2;
+            while existing.iter().any(|other| other.world_key() == key) {
+                key = format!("{base}_{n}");
+                n += 1;
+            }
+            key
+        };
+        world.set_world_key(key);
+    }
+
     pub fn create_world(self: &Arc<Self>, name: String, dimension: Dimension) -> Arc<World> {
         {
             let worlds = self.worlds.load();
@@ -615,6 +653,7 @@ impl Server {
         let world = Arc::new(world);
         let portal: Arc<dyn WorldPortalExt> = Arc::new(WorldPortal(world.clone()));
         level.world_portal.store(Arc::new(Some(portal)));
+        Self::assign_world_key(&world, &self.worlds.load());
         self.worlds.rcu(|worlds| {
             let mut new_worlds = (**worlds).clone();
             new_worlds.push(world.clone());
