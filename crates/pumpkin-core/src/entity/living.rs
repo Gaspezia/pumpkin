@@ -3454,30 +3454,28 @@ impl LivingEntity {
         false
     }
 
-    /// Vanilla `LivingEntity.applyItemBlocking`: resolves data-driven `minecraft:blocks_attacks`
-    /// damage reduction, item durability loss, and attacker weapon disable cooldown.
-    #[allow(clippy::too_many_lines)]
-    pub(crate) fn apply_item_blocking(
+    /// Calculation half of vanilla `LivingEntity.applyItemBlocking`: the `blocks_attacks`
+    /// component in use and the damage it takes off a hit of `amount` (angle, bypass, piercing
+    /// arrow). No side effect: the effects stay in `apply_item_blocking`.
+    fn item_blocking_amount(
         &self,
-        caller: &dyn EntityBase,
-        world: &crate::world::World,
         damage_type: &DamageType,
         amount: f32,
         position: Option<Vector3<f64>>,
         source: Option<&dyn EntityBase>,
-    ) -> f32 {
+    ) -> Option<(BlocksAttacksImpl, f32)> {
         if amount <= 0.0 || !self.is_blocking() {
-            return 0.0;
+            return None;
         }
         if source.is_some_and(|src| {
             src.cast_any()
                 .downcast_ref::<crate::entity::projectile::arrow::ArrowEntity>()
                 .is_some_and(|arrow| arrow.pierce_level.load(Ordering::Relaxed) > 0)
         }) {
-            return 0.0;
+            return None;
         }
 
-        let Some(blocks_attacks) = ({
+        let blocks_attacks = {
             let item_in_use = self
                 .item_in_use
                 .lock()
@@ -3485,16 +3483,14 @@ impl LivingEntity {
             item_in_use
                 .as_ref()
                 .and_then(|stack| stack.get_data_component::<BlocksAttacksImpl>().cloned())
-        }) else {
-            return 0.0;
-        };
+        }?;
 
         if blocks_attacks
             .bypassed_by
             .as_ref()
             .is_some_and(|bypassed| bypassed.contains(damage_type))
         {
-            return 0.0;
+            return None;
         }
 
         let player_pos = self.entity.pos.load();
@@ -3515,9 +3511,27 @@ impl LivingEntity {
         });
 
         let damage_blocked = blocks_attacks.resolve_blocked_damage(damage_type, amount, angle_rad);
-        if damage_blocked <= 0.0 {
+        (damage_blocked > 0.0).then_some((blocks_attacks, damage_blocked))
+    }
+
+    /// Vanilla `LivingEntity.applyItemBlocking`: resolves data-driven `minecraft:blocks_attacks`
+    /// damage reduction, item durability loss, and attacker weapon disable cooldown.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn apply_item_blocking(
+        &self,
+        caller: &dyn EntityBase,
+        world: &crate::world::World,
+        damage_type: &DamageType,
+        amount: f32,
+        position: Option<Vector3<f64>>,
+        source: Option<&dyn EntityBase>,
+    ) -> f32 {
+        let Some((blocks_attacks, damage_blocked)) =
+            self.item_blocking_amount(damage_type, amount, position, source)
+        else {
             return 0.0;
-        }
+        };
+        let player_pos = self.entity.pos.load();
 
         if let Some(ref block_sound) = blocks_attacks.block_sound {
             world.play_sound_event(block_sound, SoundCategory::Players, &player_pos);
@@ -4339,15 +4353,26 @@ impl LivingEntity {
 
     /// Health a hit of `amount` would take off this entity, as `damage_with_context` computes it
     /// (helmet, hurt cooldown, armor, resistance and enchantments, absorption), with no side effect.
-    /// Item blocking is not previewed (it can have side effects).
-    fn preview_final_damage(
+    /// Item blocking is previewed too, through `item_blocking_amount` alone (no sound, no
+    /// durability, no cooldown), in the order of the real path: shield, helmet, hurt cooldown,
+    /// 1.8 sword block, then armor and absorption.
+    pub(crate) fn preview_final_damage(
         &self,
         caller: &dyn EntityBase,
         amount: f32,
         damage_type: &DamageType,
+        position: Option<Vector3<f64>>,
+        source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> f32 {
         let mut amount = amount.max(0.0);
+        if let Some((_, blocked)) = self.item_blocking_amount(damage_type, amount, position, source)
+        {
+            amount = (amount - blocked).max(0.0);
+            if amount <= 0.0 {
+                return 0.0;
+            }
+        }
         if damage_type.has_tag(&tag::DamageType::MINECRAFT_DAMAGES_HELMET)
             && !self
                 .entity_equipment
@@ -4366,6 +4391,12 @@ impl LivingEntity {
                 return 0.0;
             }
             amount -= last;
+        }
+        if self.entity.world.load().combat_mode().is_legacy()
+            && self.is_blocking_with_sword()
+            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_ARMOR)
+        {
+            amount = crate::entity::combat_legacy::block_reduced(amount);
         }
         let amount = self.armor_reduced_damage(amount, damage_type, cause);
         let amount = self
@@ -4405,7 +4436,14 @@ impl LivingEntity {
                 amount,
             )
             .with_final_damage(
-                self.preview_final_damage(caller, amount, &damage_type, cause.or(source)),
+                self.preview_final_damage(
+                    caller,
+                    amount,
+                    &damage_type,
+                    position,
+                    source,
+                    cause.or(source),
+                ),
                 self.health.load(),
             );
         if let Some(server) = self.entity.world.load().server.upgrade() {
@@ -4427,6 +4465,8 @@ impl LivingEntity {
                         caller,
                         amount,
                         &damage_type,
+                        position,
+                        source,
                         Some(damager),
                     ),
                     health: self.health.load(),
@@ -6288,15 +6328,18 @@ mod ai_step_tests {
         living.set_absorption(4.0);
 
         // No armor on a cow: only the absorption comes off.
-        let full = living.preview_final_damage(&mob, 10.0, &DamageType::GENERIC, None);
+        let full = living.preview_final_damage(&mob, 10.0, &DamageType::GENERIC, None, None, None);
         assert!((full - 6.0).abs() < 1e-4);
 
         // Inside the hurt cooldown only the part above the last hit lands.
         living.hurt_cooldown.store(20, Ordering::Relaxed);
         living.last_damage_taken.store(3.0);
-        let partial = living.preview_final_damage(&mob, 10.0, &DamageType::GENERIC, None);
+        let partial =
+            living.preview_final_damage(&mob, 10.0, &DamageType::GENERIC, None, None, None);
         assert!((partial - 3.0).abs() < 1e-4);
-        assert!(living.preview_final_damage(&mob, 2.0, &DamageType::GENERIC, None) <= 0.0);
+        assert!(
+            living.preview_final_damage(&mob, 2.0, &DamageType::GENERIC, None, None, None) <= 0.0
+        );
 
         // A preview has no side effect.
         assert!((living.absorption.load() - 4.0).abs() < 1e-4);

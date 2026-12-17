@@ -14,8 +14,9 @@ pub struct EntityDamageEvent {
     /// The damage type.
     pub damage_type: DamageType,
 
-    /// The damage that would be taken off the victim's health once armor, resistance,
-    /// protection enchantments and absorption are applied (read-only: writing it back
+    /// The damage that would be taken off the victim's health once item blocking (a raised
+    /// shield, a 1.8 sword block), armor, resistance, protection enchantments and absorption are
+    /// applied (read-only: writing it back
     /// changes nothing, change `damage` instead).
     pub final_damage: f32,
 
