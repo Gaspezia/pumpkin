@@ -678,6 +678,13 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - Tests : GameTests `fall_damage_beside_cushioning_blocks` (chute de 10 blocs a cote d'un slime, d'une echelle, d'une toile, de neige poudreuse : degats) et `fall_damage_cushioning_blocks` (sur un slime, sur de la neige poudreuse, a travers une toile et une echelle par le dernier paquet, dans l'eau : aucun degat ; sur du foin : reduit ; sur un slime en etant accroupi : degats), joueur simule, un client_move par paquet.
 - Proposable upstream : oui (`upstream/master` @ `5eba7783a` garde la regle, `living.rs:2137`, sans slime).
 
+### Patch 81 : un bouclier leve bloque les coups au corps a corps
+
+- Cause : `LivingEntity::apply_item_blocking` ne calculait l'angle du coup que si `position` etait `Some`, et prenait 180 degres sinon. Les attaques de joueur (`Player::attack`, `attack_legacy`, lance) et de mob (`Mob::try_attack`, `charge_attack`) passent `position: None` : l'angle etait toujours hors de l'arc du bouclier, aucun coup n'etait bloque. Seuls les tirs (la fleche et le trident passent `hit_pos`) et le ravageur (`mob_pos`) l'etaient. Vanilla `DamageSource.getSourcePosition` prend la position explicite, sinon celle de l'entite DIRECTE.
+- Correctif : `source_pos = position.or_else(|| source.map(|src| src.get_entity().pos.load()))`, comme `5b4e8f242` d'upstream (seules ces lignes ; le reste de ce commit, la refonte du ravageur, n'est pas reporte). `source` est bien l'entite directe chez tous les appelants : le joueur ou le mob pour un coup, la fleche ou le trident pour un tir (le tireur n'est que `cause`). Le blocage a l'epee du mode `legacy_1_8` ne passe pas par cette fonction (`is_blocking_with_sword`, le stack en cours d'usage n'a pas `blocks_attacks`) : inchange.
+- Test : GameTest `shield_blocks_melee_from_front` (`shield_blocking.rs`, deux joueurs simules qui frappent par `Player::attack` un joueur au bouclier leve, puis deux fleches reelles) : coup de face bloque, coup de dos subi, fleche de face bloquee, fleche de dos subie. Rouge sans le correctif (coup de face non bloque).
+- Proposable upstream : non (deja corrige dans `5b4e8f242`).
+
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 
 Gaspezia/Backlogs#293. Fusion de `upstream/master` @ `3a28fa8db` (158 commits depuis `2285efe83`, dont #4606 « add v0.2 guest SDK » et #4609 « event devient une ressource ») dans `gaspezia` @ `98836825c`, par `git merge` comme `update.sh` (pas de rebase, pas de relecture des PR). `gaspezia` ne bouge pas tant que les 7 modes ne sont pas valides en staging.
