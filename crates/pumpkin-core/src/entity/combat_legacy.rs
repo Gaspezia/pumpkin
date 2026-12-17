@@ -354,10 +354,14 @@ pub fn protection_reduced(damage: f32, factor: i32) -> f32 {
     }
 }
 
-/// Damage after blocking with a sword: `(1 + d) / 2`.
+/// Damage after blocking with a sword: `(1 + d) / 2`. A hit already at 0 stays at 0.
 #[must_use]
-pub const fn block_reduced(damage: f32) -> f32 {
-    f32::midpoint(1.0, damage)
+pub fn block_reduced(damage: f32) -> f32 {
+    if damage > 0.0 {
+        f32::midpoint(1.0, damage)
+    } else {
+        damage
+    }
 }
 
 /// Durability lost by each armor piece for a hit of `damage` (before the reduction).
@@ -412,6 +416,12 @@ pub fn explosion_push_reduced(d10: f64, blast_level: i32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sword_block_leaves_a_zero_hit_at_zero() {
+        assert!(block_reduced(0.0).abs() < f32::EPSILON);
+        assert!((block_reduced(5.0) - 3.0).abs() < 1e-6);
+    }
 
     #[test]
     fn combat_mode_cell_follows_config_and_toggles_both_ways() {

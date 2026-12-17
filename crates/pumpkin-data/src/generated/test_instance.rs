@@ -45,6 +45,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:block_tuning_and_invert" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/block_tuning_and_invert.json"
         )),
+        "pumpkin:blocking_in_final_damage_preview" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/blocking_in_final_damage_preview.json"
+        )),
         "pumpkin:brewing_returns_glass_bottle_from_dragon_breath" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/brewing_returns_glass_bottle_from_dragon_breath.json"
         )),
@@ -558,6 +561,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:shearing_tool_loot_and_item_events" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/shearing_tool_loot_and_item_events.json"
         )),
+        "pumpkin:shield_blocks_melee_from_front" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/shield_blocks_melee_from_front.json"
+        )),
         "pumpkin:shulker_box_open_blocked" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/shulker_box_open_blocked.json"
         )),
@@ -648,6 +654,12 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:team_join_moves_membership" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/team_join_moves_membership.json"
         )),
+        "pumpkin:tnt_blocked_by_shield_still_pushes" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/tnt_blocked_by_shield_still_pushes.json"
+        )),
+        "pumpkin:tnt_cancelled_damage_does_not_push" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/tnt_cancelled_damage_does_not_push.json"
+        )),
         "pumpkin:tnt_minecart_explodes_after_fall" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/tnt_minecart_explodes_after_fall.json"
         )),
@@ -737,6 +749,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:birch_and_jungle_doors_redstone",
         "pumpkin:blast_furnace_smelts_raw_iron",
         "pumpkin:block_tuning_and_invert",
+        "pumpkin:blocking_in_final_damage_preview",
         "pumpkin:brewing_returns_glass_bottle_from_dragon_breath",
         "pumpkin:bubble_column_upward_and_downward",
         "pumpkin:button_breaks_when_support_removed",
@@ -908,6 +921,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:referenced_environment",
         "pumpkin:scaffolding_distance_and_collapse",
         "pumpkin:shearing_tool_loot_and_item_events",
+        "pumpkin:shield_blocks_melee_from_front",
         "pumpkin:shulker_box_open_blocked",
         "pumpkin:sign_authorization_click_commands_and_applicators",
         "pumpkin:simulated_player_actions",
@@ -938,6 +952,8 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:target_block_egg_hit_emits_pulse_and_clears",
         "pumpkin:target_block_projectile_hit",
         "pumpkin:team_join_moves_membership",
+        "pumpkin:tnt_blocked_by_shield_still_pushes",
+        "pumpkin:tnt_cancelled_damage_does_not_push",
         "pumpkin:tnt_minecart_explodes_after_fall",
         "pumpkin:tnt_primed_by_redstone_torch",
         "pumpkin:tnt_redstone_ignites",

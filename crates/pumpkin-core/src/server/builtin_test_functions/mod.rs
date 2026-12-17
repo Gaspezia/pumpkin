@@ -38,6 +38,7 @@ mod redstone_logic_circuits;
 mod redstone_wire_and_power;
 mod scaffolding;
 mod sheep_shearing;
+mod shield_blocking;
 mod sign_authorization;
 mod simulated_player;
 mod snow_golem_interaction;
@@ -107,6 +108,10 @@ pub fn ensure_builtin_test_functions_registered() {
         register_test_function("pumpkin:simulated_player_is_ephemeral", simulated_player::test_simulated_player_is_ephemeral);
         register_test_function("pumpkin:fall_damage_beside_cushioning_blocks", fall_damage::test_fall_damage_beside_cushioning_blocks);
         register_test_function("pumpkin:fall_damage_cushioning_blocks", fall_damage::test_fall_damage_cushioning_blocks);
+        register_test_function("pumpkin:shield_blocks_melee_from_front", shield_blocking::test_shield_blocks_melee_from_front);
+        register_test_function("pumpkin:blocking_in_final_damage_preview", shield_blocking::test_blocking_is_in_final_damage_preview);
+        register_test_function("pumpkin:tnt_blocked_by_shield_still_pushes", shield_blocking::test_tnt_blocked_by_shield_still_pushes);
+        register_test_function("pumpkin:tnt_cancelled_damage_does_not_push", shield_blocking::test_tnt_cancelled_damage_does_not_push);
         register_test_function("pumpkin:world_block_use_and_break", world_interaction::test_world_block_use_and_break);
         register_test_function("pumpkin:shulker_box_open_blocked", world_interaction::test_shulker_box_open_blocked);
         register_test_function("pumpkin:leashed_bucket_pickup_respects_unleash", leashed_bucket::test_leashed_bucket_pickup_respects_unleash);

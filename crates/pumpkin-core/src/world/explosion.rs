@@ -796,6 +796,7 @@ impl<'a> Explosion<'a> {
                 } else {
                     calc.get_entity_damage_amount(self, entity_base.as_ref(), exposure as f32)
                 };
+                crate::entity::living::clear_fully_blocked();
                 let damaged = entity_base.damage_with_context(
                     entity_base.as_ref(),
                     damage,
@@ -804,7 +805,9 @@ impl<'a> Explosion<'a> {
                     self.source,
                     self.indirect_source(),
                 );
-                !damaged
+                // A hit the shield took whole is still a hit: vanilla ignores the result of
+                // `hurtServer` and pushes. Only a cancelled or refused hit cancels the push.
+                !damaged && !crate::entity::living::was_fully_blocked(entity.entity_id)
             } else {
                 false
             };
