@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:function",
+  "environment": "minecraft:default",
+  "structure": "minecraft:empty",
+  "function": "pumpkin:tnt_blocked_by_shield_still_pushes",
+  "max_ticks": 60,
+  "setup_ticks": 0
+}

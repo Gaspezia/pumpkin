@@ -1,13 +1,18 @@
 use std::sync::Arc;
 
-use pumpkin_data::{Block, damage::DamageType};
+use pumpkin_data::{Block, damage::DamageType, effect::StatusEffect, potion::Effect};
 use pumpkin_data::{item::Item, item_stack::ItemStack};
 use pumpkin_gametest::{GameTestContext, GameTestError, GameTestResult};
 use pumpkin_util::{GameMode, Hand, math::vector3::Vector3};
 
 use crate::{
     entity::{EntityBase, player::Player},
+    plugin::{
+        BoxFuture, EventRwHandler,
+        api::events::{EventPriority, entity::entity_damage::EntityDamageEvent},
+    },
     server::server_test_manager::server_world,
+    world::explosion::{BlockInteraction, Explosion},
 };
 
 const BLOCKER_Z: f64 = 2.5;
@@ -163,7 +168,8 @@ pub(super) async fn test_blocking_is_in_final_damage_preview(
     let back = test
         .spawn_simulated_player("Back", Vector3::new(1.5, 1.0, 0.5), GameMode::Survival)
         .await?;
-    let front: Arc<dyn EntityBase> = player_of(&test, front.entity_id())?;
+    let front_id = front.entity_id();
+    let front: Arc<dyn EntityBase> = player_of(&test, front_id)?;
     let back: Arc<dyn EntityBase> = player_of(&test, back.entity_id())?;
 
     let blocker_player = player_of(&test, blocker.entity_id())?;
@@ -180,8 +186,9 @@ pub(super) async fn test_blocking_is_in_final_damage_preview(
 
     // Preview and real hit, from one side: returns (preview, health really lost).
     let hit = |victim: &Arc<dyn EntityBase>,
-               source: &Arc<dyn EntityBase>,
-               amount: f32|
+               source: Option<&Arc<dyn EntityBase>>,
+               amount: f32,
+               damage_type: DamageType|
      -> GameTestResult<(f32, f32)> {
         let living = victim
             .get_living_entity()
@@ -189,23 +196,17 @@ pub(super) async fn test_blocking_is_in_final_damage_preview(
         living
             .hurt_cooldown
             .store(0, std::sync::atomic::Ordering::Relaxed);
+        let source = source.map(|source| &**source);
         let preview = living.preview_final_damage(
             victim.as_ref(),
             amount,
-            &DamageType::PLAYER_ATTACK,
+            &damage_type,
             None,
-            Some(source.as_ref()),
-            Some(source.as_ref()),
+            source,
+            source,
         );
         let health = living.health.load();
-        victim.damage_with_context(
-            victim.as_ref(),
-            amount,
-            DamageType::PLAYER_ATTACK,
-            None,
-            Some(source.as_ref()),
-            Some(source.as_ref()),
-        );
+        victim.damage_with_context(victim.as_ref(), amount, damage_type, None, source, source);
         let lost = health - living.health.load();
         living.set_health(health);
         Ok((preview, lost))
@@ -235,12 +236,12 @@ pub(super) async fn test_blocking_is_in_final_damage_preview(
         "a preview changed the shield or the hurt cooldown",
     )?;
 
-    let (preview, lost) = hit(&victim, &front, 5.0)?;
+    let (preview, lost) = hit(&victim, Some(&front), 5.0, DamageType::PLAYER_ATTACK)?;
     test.assert_true(
         close(preview, 0.0) && close(lost, 0.0),
         format!("shield, front: preview {preview}, lost {lost}, expected 0 and 0"),
     )?;
-    let (preview, lost) = hit(&victim, &back, 5.0)?;
+    let (preview, lost) = hit(&victim, Some(&back), 5.0, DamageType::PLAYER_ATTACK)?;
     test.assert_true(
         close(preview, 5.0) && close(lost, 5.0),
         format!("shield, back: preview {preview}, lost {lost}, expected 5 and 5"),
@@ -248,10 +249,35 @@ pub(super) async fn test_blocking_is_in_final_damage_preview(
 
     // No blocking at all: unchanged.
     living.clear_active_hand();
-    let (preview, lost) = hit(&victim, &front, 5.0)?;
+    let (preview, lost) = hit(&victim, Some(&front), 5.0, DamageType::PLAYER_ATTACK)?;
     test.assert_true(
         close(preview, 5.0) && close(lost, 5.0),
         format!("no block: preview {preview}, lost {lost}, expected 5 and 5"),
+    )?;
+
+    // Fire resistance: lava does nothing, and the preview says so.
+    let fire_victim: Arc<dyn EntityBase> = player_of(&test, front_id)?;
+    let (preview, lost) = hit(&fire_victim, None, 4.0, DamageType::LAVA)?;
+    test.assert_true(
+        close(preview, lost) && close(preview, 4.0),
+        format!("lava: preview {preview}, lost {lost}, expected 4 and 4"),
+    )?;
+    fire_victim
+        .get_living_entity()
+        .ok_or_else(|| GameTestError::World("not living".to_string()))?
+        .add_effect(Effect {
+            effect_type: &StatusEffect::FIRE_RESISTANCE,
+            duration: 600,
+            amplifier: 0,
+            ambient: false,
+            show_particles: false,
+            show_icon: false,
+            blend: false,
+        });
+    let (preview, lost) = hit(&fire_victim, None, 4.0, DamageType::LAVA)?;
+    test.assert_true(
+        close(preview, 0.0) && close(lost, 0.0),
+        format!("lava with fire resistance: preview {preview}, lost {lost}, expected 0 and 0"),
     )?;
 
     // 1.8 sword block, then armor.
@@ -271,7 +297,7 @@ pub(super) async fn test_blocking_is_in_final_damage_preview(
         )?;
 
         sword_living.set_health(4.0);
-        let (preview, lost) = hit(&sword_victim, &front, 5.0)?;
+        let (preview, lost) = hit(&sword_victim, Some(&front), 5.0, DamageType::PLAYER_ATTACK)?;
         sword_living.set_health(20.0);
         test.assert_true(
             close(preview, 3.0) && close(lost, 3.0),
@@ -279,22 +305,134 @@ pub(super) async fn test_blocking_is_in_final_damage_preview(
         )?;
 
         sword_living.set_attribute_base(&pumpkin_data::attributes::Attributes::ARMOR, 15.0);
-        let (preview, lost) = hit(&sword_victim, &back, 8.0)?;
+        let (preview, lost) = hit(&sword_victim, Some(&back), 8.0, DamageType::PLAYER_ATTACK)?;
         test.assert_true(
             close(preview, lost) && close(preview, 1.8),
             format!("1.8 sword block with armor: preview {preview}, lost {lost}, expected 1.8"),
         )?;
 
         sword_living.clear_active_hand();
-        let (preview, lost) = hit(&sword_victim, &back, 8.0)?;
+        let (preview, lost) = hit(&sword_victim, Some(&back), 8.0, DamageType::PLAYER_ATTACK)?;
         test.assert_true(
             close(preview, lost) && close(preview, 3.2),
             format!("armor without block: preview {preview}, lost {lost}"),
+        )?;
+
+        // A hit already brought to 0 (an allied explosion) stays at 0 behind the sword.
+        sword_living.set_attribute_base(&pumpkin_data::attributes::Attributes::ARMOR, 0.0);
+        sword_living.set_active_hand(Hand::Right, ItemStack::new(1, &Item::IRON_SWORD), 72_000);
+        let (preview, lost) = hit(&sword_victim, Some(&back), 0.0, DamageType::PLAYER_ATTACK)?;
+        test.assert_true(
+            close(preview, 0.0) && close(lost, 0.0),
+            format!("1.8 sword block of a 0 hit: preview {preview}, lost {lost}, expected 0 and 0"),
         )
     })();
     server.set_combat_mode(previous_mode);
     sword_result?;
 
+    test.succeed();
+    Ok(())
+}
+
+struct CancelDamage(i32);
+
+impl EventRwHandler<EntityDamageEvent> for CancelDamage {
+    fn handle<'a>(
+        &'a self,
+        _server: &'a Arc<crate::server::Server>,
+        event: &'a mut EntityDamageEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if event.entity_id == self.0 {
+                event.cancelled = true;
+            }
+        })
+    }
+}
+
+/// Primed TNT two blocks in front of a player whose shield is raised; returns the health lost and
+/// the speed the blast gave. `cancel` has a plugin cancel the damage event of that player.
+async fn tnt_in_front_of_shield(
+    test: &GameTestContext,
+    cancel: bool,
+) -> GameTestResult<(f32, f64)> {
+    test.set_dimensions(9, 5, 9).await?;
+    test.build_floor(9, 9, &Block::STONE).await?;
+    let blocker = test
+        .spawn_simulated_player(
+            "Blocker",
+            Vector3::new(4.5, 1.0, BLOCKER_Z),
+            GameMode::Survival,
+        )
+        .await?;
+    let world = server_world(test)?;
+    let server = world
+        .server
+        .upgrade()
+        .ok_or_else(|| GameTestError::World("Server stopped".to_string()))?;
+    let player = player_of(test, blocker.entity_id())?;
+    let shield = ItemStack::new(1, &Item::SHIELD);
+    blocker.set_held_item(Hand::Left, shield.clone())?;
+    player.living_entity.entity.head_yaw.store(0.0);
+    player.living_entity.set_active_hand(
+        Hand::Left,
+        shield.clone(),
+        shield.get_max_use_time() - 10,
+    );
+    if cancel {
+        server
+            .plugin_manager
+            .register_blocking::<EntityDamageEvent, _>(
+                Arc::new(CancelDamage(blocker.entity_id())),
+                EventPriority::Normal,
+                None,
+            );
+    }
+
+    let tnt = test
+        .spawn_entity("minecraft:tnt", Vector3::new(4.5, 1.0, BLOCKER_Z + 2.0))
+        .await?;
+    let tnt = world
+        .get_entity_by_id(tnt.entity_id())
+        .ok_or_else(|| GameTestError::World("TNT is missing".to_string()))?;
+    player
+        .living_entity
+        .entity
+        .velocity
+        .store(Vector3::new(0.0, 0.0, 0.0));
+    let health = player.living_entity.health.load();
+    let explosion = Explosion::new(4.0, tnt.get_entity().pos.load(), BlockInteraction::Keep)
+        .with_source(tnt.as_ref());
+    world.run_explosion(&explosion);
+    let speed = player.living_entity.entity.velocity.load().length();
+    let lost = health - player.living_entity.health.load();
+    tnt.get_entity().remove();
+    Ok((lost, speed))
+}
+
+/// Vanilla ignores the result of `hurtServer` and pushes: a blast the shield took whole still
+/// pushes the player (and does no damage).
+pub(super) async fn test_tnt_blocked_by_shield_still_pushes(
+    test: GameTestContext,
+) -> GameTestResult<()> {
+    let (lost, speed) = tnt_in_front_of_shield(&test, false).await?;
+    test.assert_true(
+        lost.abs() < 1e-4 && speed > 0.01,
+        format!("shield vs TNT: lost {lost}, speed {speed}, expected 0 and a push"),
+    )?;
+    test.succeed();
+    Ok(())
+}
+
+/// A plugin that cancels the damage event of the blast also cancels its push (patch 15).
+pub(super) async fn test_tnt_cancelled_damage_does_not_push(
+    test: GameTestContext,
+) -> GameTestResult<()> {
+    let (lost, speed) = tnt_in_front_of_shield(&test, true).await?;
+    test.assert_true(
+        lost.abs() < 1e-4 && speed < 1e-6,
+        format!("cancelled TNT damage: lost {lost}, speed {speed}, expected 0 and no push"),
+    )?;
     test.succeed();
     Ok(())
 }

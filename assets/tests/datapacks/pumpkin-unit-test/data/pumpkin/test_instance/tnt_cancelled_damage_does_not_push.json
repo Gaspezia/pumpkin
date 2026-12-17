@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:function",
+  "environment": "minecraft:default",
+  "structure": "minecraft:empty",
+  "function": "pumpkin:tnt_cancelled_damage_does_not_push",
+  "max_ticks": 60,
+  "setup_ticks": 0
+}
