@@ -7,6 +7,7 @@ mod peaceful_despawn;
 mod player_freed;
 mod player_lookup_transit;
 mod plugin_passengers;
+mod pose_ack;
 mod rider_recenter;
 mod spectator_chunks;
 mod status_ping;
@@ -87,6 +88,10 @@ pub async fn run_bot_tests(
 
     if selected("arena_recette") {
         arena_recette::run_arena_recette_tests(server, addr, summary_lines).await?;
+    }
+
+    if selected("pose_ack") {
+        pose_ack::run_pose_ack_test(server, addr, summary_lines).await?;
     }
 
     if selected("embedded_stop") {
