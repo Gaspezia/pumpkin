@@ -5,7 +5,9 @@ use pumpkin_util::version::JavaMinecraftVersion;
 
 impl JavaClient {
     pub fn handle_use_item(&self, player: &Arc<Player>, use_item: &SUseItem, server: &Arc<Server>) {
+        // Vanilla acknowledges the sequence even when the client is not loaded.
         if !player.has_client_loaded() {
+            self.update_sequence(use_item.sequence.0);
             return;
         }
         player.update_last_action_time();
