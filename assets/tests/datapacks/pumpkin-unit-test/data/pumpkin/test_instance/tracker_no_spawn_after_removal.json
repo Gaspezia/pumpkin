@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:function",
+  "environment": "minecraft:default",
+  "structure": "minecraft:empty",
+  "function": "pumpkin:tracker_no_spawn_after_removal",
+  "max_ticks": 100,
+  "setup_ticks": 0
+}
