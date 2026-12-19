@@ -101,6 +101,10 @@ pub struct TrackedEntity {
     pub update_interval: u32,
     pub track_deltas: bool,
     seen_by: RwLock<FxHashMap<Uuid, Arc<Player>>>,
+    /// Set by `broadcast_removed` under the write lock of `seen_by`, and read under that same
+    /// lock before any viewer is inserted: once set, no player is ever paired again, even by a
+    /// path that still holds this `Arc` (an `update_all` snapshot, a plugin task).
+    removed: AtomicBool,
     /// Bedrock players in `seen_by`.
     bedrock_watchers: AtomicU32,
     pub last_section_pos: AtomicCell<Vector3<i32>>,
@@ -158,6 +162,7 @@ impl TrackedEntity {
             update_interval,
             track_deltas,
             seen_by: RwLock::default(),
+            removed: AtomicBool::new(false),
             bedrock_watchers: AtomicU32::new(0),
             last_section_pos: AtomicCell::new(last_section_pos),
             pos_dirty: AtomicBool::new(false),
@@ -182,6 +187,12 @@ impl TrackedEntity {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_empty()
+    }
+
+    /// True once the entity left the tracker: it is never paired with a player again.
+    #[must_use]
+    pub fn is_removed(&self) -> bool {
+        self.removed.load(Ordering::Acquire)
     }
 
     #[must_use]
@@ -543,6 +554,10 @@ impl TrackedEntity {
         effective_range: u32,
         chunk_changed: bool,
     ) {
+        if self.is_removed() {
+            // `broadcast_removed` already despawned it for every viewer.
+            return;
+        }
         let dx = player_pos.x - entity_pos.x;
         let dz = player_pos.z - entity_pos.z;
         let dist_sq = dx.mul_add(dx, dz * dz);
@@ -578,22 +593,33 @@ impl TrackedEntity {
                 }
                 // Re-read the hidden list under the write lock: `hide_player` may have run
                 // since `broadcast_to_player` above, and its `remove_player` would then find
-                // nothing to remove and the spawn below would leak.
+                // nothing to remove and the spawn below would leak. The same goes for
+                // `broadcast_removed`: it sets `removed` under this lock, so a viewer is either
+                // inserted before it (and gets the removal) or refused here.
                 let inserted = {
                     let mut seen_by = self
                         .seen_by
                         .write()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    self.broadcast_to_player(player)
+                    let inserted = !self.removed.load(Ordering::Acquire)
+                        && self.broadcast_to_player(player)
                         && seen_by
                             .insert(player.gameprofile.id, player.clone())
-                            .is_none()
-                };
-                if inserted {
-                    if matches!(player.client.as_ref(), ClientPlatform::Bedrock(_)) {
+                            .is_none();
+                    if inserted && matches!(player.client.as_ref(), ClientPlatform::Bedrock(_)) {
                         self.bedrock_watchers.fetch_add(1, Relaxed);
                     }
+                    inserted
+                };
+                if inserted {
                     self.add_pairing(player);
+                    // Removed after the insert but before (or while) the spawn went out: the
+                    // removal packet may have been queued first, so send it again after the
+                    // spawn. `broadcast_removed` has emptied `seen_by`, nothing else to undo.
+                    if self.is_removed() {
+                        self.remove_pairing(player);
+                        return;
+                    }
                     // Hidden between the insert and the spawn: take the entity back.
                     if !self.broadcast_to_player(player) {
                         self.remove_player(player);
@@ -998,6 +1024,7 @@ impl TrackedEntity {
                 .seen_by
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.removed.store(true, Ordering::Release);
             std::mem::take(&mut *guard)
         };
         if seen_by.is_empty() {

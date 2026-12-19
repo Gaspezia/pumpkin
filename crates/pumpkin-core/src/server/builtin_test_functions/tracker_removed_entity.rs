@@ -83,6 +83,7 @@ pub(super) async fn test_tracker_no_spawn_after_removal(
             let snapshots = PlayerViewSnapshot::of_all(&players);
 
             world.remove_entity(entity.as_ref());
+            test.assert_true(tracked.is_removed(), "the tracker did not flag the removal")?;
             test.assert_false(
                 tracked.is_seen_by(&uuid),
                 "the watcher still sees the removed armor stand",
