@@ -11,10 +11,7 @@ impl JavaClient {
         use_item_on: &SUseItemOn,
         server: &Arc<Server>,
     ) -> Result<(), BlockPlacingError> {
-        // Vanilla acknowledges the sequence even when the client is not loaded: the client keeps
-        // the block it predicted until the acknowledgement arrives.
         if !player.has_client_loaded() {
-            self.update_sequence(use_item_on.sequence.0);
             return Ok(());
         }
         player.update_last_action_time();

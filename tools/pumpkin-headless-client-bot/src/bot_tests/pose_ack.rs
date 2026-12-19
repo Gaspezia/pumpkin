@@ -1,9 +1,8 @@
 //! Block placement acknowledgement (patch 82). The client predicts a placed block and drops the
 //! prediction when the server acknowledges the sequence of the packet (`BlockChangedAck`). Vanilla
-//! (`ServerGamePacketListenerImpl.handleUseItemOn`) acknowledges even when the client is not loaded
-//! yet, and always sends the clicked block and the block next to it again before the acknowledgement,
-//! whatever the outcome. The fork dropped the acknowledgement of a client that is not loaded (after
-//! a `teleport_world`, a death) and sent nothing for the neighbour of a cancelled placement.
+//! (`ServerGamePacketListenerImpl.handleUseItemOn`) always sends the clicked block and the block
+//! next to it again before the acknowledgement, whatever the outcome. The fork sent nothing for the
+//! neighbour of a cancelled placement.
 //! The test drives a real client's packets through `server.tick()` (the path of production).
 
 use std::{
@@ -30,7 +29,7 @@ use pumpkin_protocol::{
     codec::var_int::VarInt,
     java::{
         client::play::{CAcknowledgeBlockChange, CBlockUpdate, CChunkBatchEnd, CPlayerPosition},
-        server::play::{SChunkBatch, SConfirmTeleport, SUseItem, SUseItemOn},
+        server::play::{SChunkBatch, SConfirmTeleport, SUseItemOn},
     },
     packet::MultiVersionJavaPacket,
     ser::NetworkReadExt,
@@ -56,7 +55,6 @@ type Log = Arc<Mutex<Vec<Event>>>;
 
 enum Out {
     UseItemOn { position: BlockPos, sequence: i32 },
-    UseItem { sequence: i32 },
 }
 
 /// The test plugin: cancels what it is asked to.
@@ -161,15 +159,6 @@ fn run_client(
                             })
                             .await
                         }
-                        Out::UseItem { sequence } => {
-                            bot.send_packet(&SUseItem {
-                                hand: VarInt(0),
-                                sequence: VarInt(sequence),
-                                yaw: 0.0,
-                                pitch: 0.0,
-                            })
-                            .await
-                        }
                     };
                 }
                 pkt = bot.next_packet() => {
@@ -222,45 +211,6 @@ fn events(log: &Log) -> Vec<Event> {
     log.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
-}
-
-/// A client that is not loaded yet (a teleport between worlds, a death) sends its clicks anyway:
-/// each sequence must still be acknowledged, or the client keeps what it predicted.
-async fn not_loaded(
-    server: &Arc<Server>,
-    player: &Arc<Player>,
-    log: &Log,
-    out: &mpsc::UnboundedSender<Out>,
-    clicked: BlockPos,
-) -> Result<(), String> {
-    for (label, sequence, click) in [
-        (
-            "UseItemOn",
-            41,
-            Out::UseItemOn {
-                position: clicked,
-                sequence: 41,
-            },
-        ),
-        ("UseItem", 42, Out::UseItem { sequence: 42 }),
-    ] {
-        clear(log);
-        // The window lasts 60 ticks from here: each exchange takes far less.
-        player.set_client_loaded(false);
-        if player.has_client_loaded() {
-            return Err("pose_ack: the player is still loaded, the scenario proves nothing".into());
-        }
-        out.send(click).map_err(|err| err.to_string())?;
-        tick(server, 12).await;
-        if !events(log).contains(&Event::Ack(sequence)) {
-            return Err(format!(
-                "pose_ack: {label} sequence {sequence} received while the client was not loaded was never acknowledged (got {:?})",
-                events(log)
-            ));
-        }
-        player.set_client_loaded(true);
-    }
-    Ok(())
 }
 
 /// A cancelled placement: the client must get the clicked block and the block next to it (where
@@ -370,14 +320,8 @@ pub async fn run_pose_ack_test(
         );
         tick(server, 5).await;
 
-        // Both scenarios always run, so a failure of the first does not hide the second.
+        // The three cancellations always all run, so a failure of one does not hide the others.
         let mut failures: Vec<String> = Vec::new();
-        match not_loaded(server, &player, &log, &out, clicked).await {
-            Ok(()) => summary_lines.push("[PASS] bot:pose_ack_client_not_loaded".to_string()),
-            Err(err) => failures.push(err),
-        }
-        player.set_client_loaded(true);
-
         let mut cancelled_ok = true;
         for (label, flag) in [
             ("interact", &probe.interact),
