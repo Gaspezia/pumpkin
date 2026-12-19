@@ -67,12 +67,31 @@ impl MoveSync {
 }
 
 #[derive(Clone, Copy)]
-struct PlayerViewSnapshot<'a> {
+pub(crate) struct PlayerViewSnapshot<'a> {
     player: &'a Arc<Player>,
     entity_id: i32,
     pos: Vector3<f64>,
     watched: Cylindrical,
     view_distance: i32,
+}
+
+impl<'a> PlayerViewSnapshot<'a> {
+    /// What `update_all` reads of every player once per tick, before it walks the entities.
+    pub(crate) fn of_all(players: &'a [Arc<Player>]) -> Vec<Self> {
+        players
+            .iter()
+            .map(|player| {
+                let entity = player.get_entity();
+                Self {
+                    player,
+                    entity_id: entity.entity_id,
+                    pos: entity.pos.load(),
+                    watched: player.watched_section.load(),
+                    view_distance: get_view_distance(player).get() as i32,
+                }
+            })
+            .collect()
+    }
 }
 
 pub struct TrackedEntity {
@@ -625,7 +644,7 @@ impl TrackedEntity {
         }
     }
 
-    fn update_players_from_snapshots(
+    pub(crate) fn update_players_from_snapshots(
         &self,
         snapshots: &[PlayerViewSnapshot<'_>],
         chunk_changed: bool,
@@ -1329,19 +1348,7 @@ impl EntityTracker {
 
     pub fn update_all(&self, world: &World) {
         let players = world.players.load();
-        let all_snapshots: Vec<PlayerViewSnapshot<'_>> = players
-            .iter()
-            .map(|player| {
-                let entity = player.get_entity();
-                PlayerViewSnapshot {
-                    player,
-                    entity_id: entity.entity_id,
-                    pos: entity.pos.load(),
-                    watched: player.watched_section.load(),
-                    view_distance: get_view_distance(player).get() as i32,
-                }
-            })
-            .collect();
+        let all_snapshots = PlayerViewSnapshot::of_all(&players);
 
         let tracked_entities: Vec<Arc<TrackedEntity>> = self
             .entity_map
