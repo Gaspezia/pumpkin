@@ -42,10 +42,7 @@ impl EventRwHandler<EntityChangeBlockEvent> for CancelChange {
 
 /// Drops a survival player 10 blocks onto a farmland block and returns what the block is after
 /// the landing. `cancel` registers a handler that cancels the player's `EntityChangeBlockEvent`.
-async fn land_on_farmland(
-    test: &GameTestContext,
-    cancel: bool,
-) -> GameTestResult<&'static Block> {
+async fn land_on_farmland(test: &GameTestContext, cancel: bool) -> GameTestResult<&'static Block> {
     test.set_dimensions(SIZE, HEIGHT, SIZE).await?;
     test.build_floor(SIZE, SIZE, &Block::STONE).await?;
     let farmland = BlockPos::new(FARMLAND_X, 0, FARMLAND_Z);
@@ -103,7 +100,10 @@ pub(super) async fn test_farmland_kept_when_trample_cancelled(
     let block = land_on_farmland(&test, true).await?;
     test.assert_true(
         block == &Block::FARMLAND,
-        format!("the farmland became {} despite the cancelled event", block.name),
+        format!(
+            "the farmland became {} despite the cancelled event",
+            block.name
+        ),
     )?;
     test.succeed();
     Ok(())

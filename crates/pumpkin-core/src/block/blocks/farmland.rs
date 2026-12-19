@@ -4,6 +4,7 @@ use crate::block::{
     BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnLandedUponArgs, OnPlaceArgs,
     OnScheduledTickArgs, PathComputationType, RandomTickArgs,
 };
+use crate::plugin::api::events::entity::entity_change_block::EntityChangeBlockEvent;
 use crate::world::World;
 use pumpkin_data::block_properties::FarmlandLikeProperties;
 use pumpkin_data::tag;
@@ -12,6 +13,7 @@ use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
 use pumpkin_macros::pumpkin_block;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
+use pumpkin_util::resource_location::ToResourceLocation;
 use pumpkin_world::tick::TickPriority;
 use pumpkin_world::world::BlockAccessor;
 use pumpkin_world::world::BlockFlags;
@@ -75,7 +77,19 @@ impl BlockBehaviour for FarmlandBlock {
                     |player| !args.world.is_in_spawn_protection(player, &pos),
                 );
                 let dim = entity.entity_dimension.load();
-                if can_trample && dim.width * dim.width * dim.height > 0.512 {
+                // Paper (`FarmlandBlock.fallOn`): a plugin may cancel the change of the entity into
+                // dirt. The fall damage below is dealt either way.
+                if can_trample
+                    && dim.width * dim.width * dim.height > 0.512
+                    && !args.world.cancelled_by_plugin(|| {
+                        EntityChangeBlockEvent::new(
+                            entity.entity_id,
+                            pos,
+                            Block::from_state_id(Block::DIRT.default_state.id)
+                                .to_resource_location(),
+                        )
+                    })
+                {
                     args.world.set_block_state(
                         &pos,
                         Block::DIRT.default_state.id,
