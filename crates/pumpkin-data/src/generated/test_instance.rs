@@ -678,6 +678,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:torch_and_soul_torch_break_without_support" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/torch_and_soul_torch_break_without_support.json"
         )),
+        "pumpkin:tracker_no_spawn_after_removal" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/tracker_no_spawn_after_removal.json"
+        )),
         "pumpkin:trapdoor_wooden_variants_redstone" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/trapdoor_wooden_variants_redstone.json"
         )),
@@ -966,6 +969,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:tnt_primed_by_redstone_torch",
         "pumpkin:tnt_redstone_ignites",
         "pumpkin:torch_and_soul_torch_break_without_support",
+        "pumpkin:tracker_no_spawn_after_removal",
         "pumpkin:trapdoor_wooden_variants_redstone",
         "pumpkin:tripwire_entity_collision",
         "pumpkin:villager_stays_when_player_is_far",
