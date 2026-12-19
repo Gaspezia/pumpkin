@@ -249,6 +249,12 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:falling_sand_lands" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/falling_sand_lands.json"
         )),
+        "pumpkin:farmland_kept_when_trample_cancelled" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/farmland_kept_when_trample_cancelled.json"
+        )),
+        "pumpkin:farmland_trampled_without_handler" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/farmland_trampled_without_handler.json"
+        )),
         "pumpkin:farmland_turns_to_dirt_under_solid_block" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/farmland_turns_to_dirt_under_solid_block.json"
         )),
@@ -817,6 +823,8 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:falling_concrete_powder_and_anvil_land",
         "pumpkin:falling_gravel_and_red_sand_land",
         "pumpkin:falling_sand_lands",
+        "pumpkin:farmland_kept_when_trample_cancelled",
+        "pumpkin:farmland_trampled_without_handler",
         "pumpkin:farmland_turns_to_dirt_under_solid_block",
         "pumpkin:fence_gate_in_wall_neighbor_update",
         "pumpkin:fence_gate_wooden_variants_redstone",
