@@ -51,11 +51,7 @@ impl JavaClient {
                 server;
                 event;
                 'cancelled: {
-                    let state_id = world.get_block_state_id(&position);
-                    player.try_send_client_packet(&CBlockUpdate::new(
-                        position,
-                        VarInt(i32::from(state_id.as_u16())),
-                    ));
+                    Self::resync_use_item_on(player, &world, position, face);
                     return Ok(());
                 }
             }}
@@ -95,11 +91,7 @@ impl JavaClient {
             server;
             event;
             'cancelled: {
-                let state_id = world.get_block_state_id(&position);
-                player.try_send_client_packet(&CBlockUpdate::new(
-                    position,
-                    VarInt(i32::from(state_id.as_u16())),
-                ));
+                Self::resync_use_item_on(player, &world, position, face);
                 return Ok(());
             }
         }}
@@ -235,6 +227,25 @@ impl JavaClient {
         BlockActionResult::Pass
     }
 
+    /// Sends the clicked block and the block next to it again, in this order and before the
+    /// acknowledgement of the sequence (`ServerGamePacketListenerImpl.handleUseItemOn`): the client
+    /// predicted a block at the neighbour and drops the prediction with this state.
+    fn resync_use_item_on(
+        player: &Arc<Player>,
+        world: &World,
+        position: BlockPos,
+        face: BlockDirection,
+    ) {
+        let neighbour = position.offset(face.to_offset());
+        for pos in [position, neighbour] {
+            let state_id = world.get_block_state_id(&pos);
+            player.try_send_client_packet(&CBlockUpdate::new(
+                pos,
+                VarInt(i32::from(state_id.as_u16())),
+            ));
+        }
+    }
+
     fn run_is_block_place(
         player: &Arc<Player>,
         block: &'static Block,
@@ -254,7 +265,10 @@ impl JavaClient {
                 ));
                 Ok(true)
             }
-            Ok(None) => Ok(false),
+            Ok(None) => {
+                Self::resync_use_item_on(player, &player.world(), location, face);
+                Ok(false)
+            }
             Err(crate::block::registry::BlockPlacingError::InvalidGamemode) => {
                 Err(BlockPlacingError::InvalidGamemode)
             }
