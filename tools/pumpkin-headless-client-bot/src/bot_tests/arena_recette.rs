@@ -28,11 +28,13 @@ use pumpkin_core::{
         EventPriority, EventRwHandler, entity::entity_damage_by_entity::EntityDamageByEntityEvent,
     },
     server::Server,
+    world::BlockFlags,
 };
 use pumpkin_data::{
-    attributes::Attributes, data_component::DataComponent, data_component_impl::PotionContentsImpl,
-    dimension::Dimension, effect::StatusEffect, entity::EntityType, item::Item,
-    item_stack::ItemStack, packet::CURRENT_MC_VERSION, potion::Potion,
+    Block, attributes::Attributes, data_component::DataComponent,
+    data_component_impl::PotionContentsImpl, dimension::Dimension, effect::StatusEffect,
+    entity::EntityType, item::Item, item_stack::ItemStack, packet::CURRENT_MC_VERSION,
+    potion::Potion,
 };
 use pumpkin_protocol::{
     java::client::play::{CInitializeWorldBorder, CSetBorderLerpSize, CWorldEvent},
@@ -328,6 +330,24 @@ async fn arrow_on_one_heart(
             Some("arrow_test".to_string()),
         );
     tick(server, 100).await;
+    // The world seed is random in the harness: a tree (birch leaves) can grow on the firing lane and
+    // stop the arrow short of the victim (Backlogs#380). Clear the lane, never the floor below it.
+    {
+        let v = victim.get_entity().pos.load();
+        let (bx, by, bz) = (v.x.floor() as i32, v.y.floor() as i32, v.z.floor() as i32);
+        for x in (bx - 6)..=(bx + 2) {
+            for y in by..=(by + 3) {
+                for z in (bz - 1)..=(bz + 1) {
+                    world.set_block_state(
+                        &BlockPos(Vector3::new(x, y, z)),
+                        Block::AIR.default_state.id,
+                        BlockFlags::NOTIFY_ALL,
+                    );
+                }
+            }
+        }
+    }
+    tick(server, 5).await;
     let shoot = |health: f32| {
         victim.set_health(health);
         let v = victim.get_entity().pos.load();
