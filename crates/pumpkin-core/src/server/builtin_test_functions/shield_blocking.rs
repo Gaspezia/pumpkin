@@ -436,3 +436,77 @@ pub(super) async fn test_tnt_cancelled_damage_does_not_push(
     test.succeed();
     Ok(())
 }
+
+/// A hit the shield takes whole still opens the invulnerability window, like vanilla
+/// `hurtServer` (no early return: `lastHurt = 0`, `invulnerableTime = 20`). Inside that window a
+/// hit from behind lands in full, since 0 is the last damage taken.
+pub(super) async fn test_shield_block_opens_invulnerability_window(
+    test: GameTestContext,
+) -> GameTestResult<()> {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    test.set_dimensions(7, 5, 7).await?;
+    test.build_floor(7, 7, &Block::STONE).await?;
+
+    let blocker = test
+        .spawn_simulated_player(
+            "Blocker",
+            Vector3::new(2.5, 1.0, BLOCKER_Z),
+            GameMode::Survival,
+        )
+        .await?;
+    let front = test
+        .spawn_simulated_player("Front", Vector3::new(2.5, 1.0, 4.5), GameMode::Survival)
+        .await?;
+    let back = test
+        .spawn_simulated_player("Back", Vector3::new(2.5, 1.0, 0.5), GameMode::Survival)
+        .await?;
+
+    let shield = ItemStack::new(1, &Item::SHIELD);
+    blocker.set_held_item(Hand::Left, shield.clone())?;
+    let blocker_player = player_of(&test, blocker.entity_id())?;
+    blocker_player.living_entity.entity.yaw.store(0.0);
+    blocker_player.living_entity.entity.head_yaw.store(0.0);
+    blocker_player.living_entity.set_active_hand(
+        Hand::Left,
+        shield.clone(),
+        shield.get_max_use_time() - 10,
+    );
+    test.assert_true(
+        blocker_player.living_entity.is_blocking(),
+        "the shield is not raised",
+    )?;
+
+    let living = &blocker_player.living_entity;
+    let health = living.health.load();
+    test.assert_true(
+        living.hurt_cooldown.load(Relaxed) == 0,
+        "the blocker starts inside an invulnerability window",
+    )?;
+    let victim: Arc<dyn EntityBase> = blocker_player.clone();
+
+    player_of(&test, front.entity_id())?.attack(&victim);
+    test.assert_true(
+        (health - living.health.load()).abs() < f32::EPSILON,
+        "a melee hit from the front was not blocked",
+    )?;
+    let cooldown = living.hurt_cooldown.load(Relaxed);
+    test.assert_true(
+        cooldown == 20,
+        format!("a fully blocked hit left the invulnerability time at {cooldown}, expected 20"),
+    )?;
+    test.assert_true(
+        living.last_damage_taken.load().abs() < f32::EPSILON,
+        "a fully blocked hit left a last damage above 0",
+    )?;
+
+    // Inside the window, 0 is the last damage taken: the whole hit from behind lands.
+    player_of(&test, back.entity_id())?.attack(&victim);
+    let after_back = living.health.load();
+    test.assert_true(
+        after_back < health,
+        format!("a hit from behind inside the window did not land ({health} -> {after_back})"),
+    )?;
+    test.succeed();
+    Ok(())
+}
