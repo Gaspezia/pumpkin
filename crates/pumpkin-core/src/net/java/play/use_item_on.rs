@@ -45,6 +45,8 @@ impl JavaClient {
                 InteractAction::RightClickBlock,
                 block,
                 Some(position),
+                Some(face),
+                hand,
             );
 
             send_cancellable_blocking! {{
@@ -85,6 +87,8 @@ impl JavaClient {
             InteractAction::RightClickBlock,
             block,
             Some(position),
+            Some(face),
+            hand,
         );
 
         send_cancellable_blocking! {{
