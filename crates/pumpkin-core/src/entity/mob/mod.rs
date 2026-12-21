@@ -4882,6 +4882,21 @@ mod despawn_tests {
         let pillager = PillagerEntity::new(at(&world, &EntityType::PILLAGER));
         assert!(!pillager.requires_custom_persistence());
         pillager.get_raider_data().raid_id.store(Some(1));
+        // Vanilla `Raider.hasActiveRaid`: the id alone is not enough, the raid must exist.
+        assert!(!pillager.requires_custom_persistence());
+        world
+            .raids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .raid_map
+            .insert(
+                1,
+                crate::world::raid::Raid::new(
+                    1,
+                    pumpkin_util::math::position::BlockPos::new(0, 0, 0),
+                    pumpkin_util::difficulty::Difficulty::Normal,
+                ),
+            );
         assert!(pillager.requires_custom_persistence());
         assert!(!pillager.remove_when_far_away(1.0e12));
         // `setPersistenceRequired` flag feeds `check_despawn`.
