@@ -567,6 +567,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:shearing_tool_loot_and_item_events" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/shearing_tool_loot_and_item_events.json"
         )),
+        "pumpkin:shield_block_opens_invulnerability_window" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/shield_block_opens_invulnerability_window.json"
+        )),
         "pumpkin:shield_blocks_melee_from_front" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/shield_blocks_melee_from_front.json"
         )),
@@ -932,6 +935,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:referenced_environment",
         "pumpkin:scaffolding_distance_and_collapse",
         "pumpkin:shearing_tool_loot_and_item_events",
+        "pumpkin:shield_block_opens_invulnerability_window",
         "pumpkin:shield_blocks_melee_from_front",
         "pumpkin:shulker_box_open_blocked",
         "pumpkin:sign_authorization_click_commands_and_applicators",

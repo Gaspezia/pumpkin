@@ -4574,6 +4574,16 @@ impl LivingEntity {
             amount = (amount - damage_blocked).max(0.0);
             if amount <= 0.0 {
                 FULLY_BLOCKED_VICTIM.with(|cell| cell.set(self.entity.entity_id));
+                // Vanilla `hurtServer` has no early return here: a hit taken whole by the
+                // shield still goes through the cooldown test with 0 damage. Outside a window
+                // it opens one (`lastHurt = 0`, `invulnerableTime = 20`); inside one, 0 is
+                // never above `lastHurt` and nothing changes.
+                if self.hurt_cooldown.load(Relaxed) <= 10
+                    || damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_COOLDOWN)
+                {
+                    self.hurt_cooldown.store(20, Relaxed);
+                    self.last_damage_taken.store(0.0);
+                }
                 if let Some(attacker_player) = cause.or(source).and_then(EntityBase::get_player) {
                     attacker_player.trigger_advancement(
                         crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerHurtEntity {
