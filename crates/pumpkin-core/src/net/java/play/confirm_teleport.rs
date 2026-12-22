@@ -801,9 +801,7 @@ mod view_tests {
         // `/tp 1000 100 1000`: chunks there were never sent, so the client cannot move.
         let target = Vector3::new(1000.5, 100.0, 1000.5);
         player.teleport(target, None, None, world);
-        // Gaspezia fork (patch 54): the view already moves when the teleport is sent
-        // (`ServerPlayer.teleportTo` -> `ChunkMap.move`); the confirmation recenters again, idempotently.
-        assert_eq!(player.watched_section.load().center, Vector2::new(62, 62));
+        assert_eq!(player.watched_section.load().center, Vector2::new(0, 0));
 
         confirm(
             &player,

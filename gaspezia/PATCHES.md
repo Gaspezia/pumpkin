@@ -42,7 +42,7 @@ Avant, depuis le 2026-12-07 (branche `gaspezia-next`, Gaspezia/Backlogs#293) : b
 | 51 | Disparition des mobs a l'identique de vanilla 26.1 (`Mob.checkDespawn`) : decision pure `despawn_decision`, surcharges `removeWhenFarAway` / `requiresCustomPersistence` par type (villageois, marchand, golems, warden, axolotl, ocelot, nautile, piglin, raiders et patrouilleurs), retrait en Peaceful, plus `mob.set-remove-when-far-away` / `get-remove-when-far-away` (Bukkit `setRemoveWhenFarAway`) | branche `gaspezia-patch/mob-despawn-parity` | aucune (proposable) | PR Gaspezia/pumpkin | 2026-11-22 |
 | 52 | Mannequin vanilla expose aux plugins WASM v0.2 : `mannequin.wit` (`mannequin-entity` : `from-entity`, `get-entity`, `get-profile`, `set-profile`, `set-layers`, `set-main-hand`, `set-immovable`, `set-description`) ; le codec `ProfileImpl` emet la forme statique complete de `ResolvableProfile` (uuid, nom, proprietes) quand `id` et `name` sont presents, et ecrit le modele du patch de skin en booleen (vanilla) | branche `gaspezia-patch/mannequin-wit` | aucune (proposable) | PR Gaspezia/pumpkin (numero a recaler) | 2026-11-23 |
 | 53 | Degats d'explosion vanilla en combat moderne : `get_entity_damage_amount` multiplie par `7 * f` (`f = 2 * puissance`) au lieu de `7 * puissance` ; formule extraite (`vanilla_damage_amount`) et testee contre la formule Java (TNT 4, boule de feu 1, mouton SW 6) ; chemin 1.8 deja juste | branche `gaspezia-patch/explosion-damage-radius` | aucune (proposable) | abandonne le 2026-12-07 : couvert upstream (meme formule) | 2026-11-23 |
-| 54 | Une teleportation recentre la vue, les watchers et les tickets de chunks (`Player::request_teleport` appelle `chunker::update_position`), comme vanilla `ServerPlayer.teleportTo` -> `ChunkMap.move` : plus de chunks de l'ancienne zone retenus tant que le joueur reste immobile apres un `/tp` | branche `gaspezia-patch/teleport-recentre-chunks` | aucune (proposable) | PR Gaspezia/pumpkin (numero a recaler au merge groupe) | 2026-11-23 |
+| 54 | abandonne le 2026-12-22 : couvert upstream (#4737) ; Une teleportation recentre la vue, les watchers et les tickets de chunks (`Player::request_teleport` appelle `chunker::update_position`), comme vanilla `ServerPlayer.teleportTo` -> `ChunkMap.move` : plus de chunks de l'ancienne zone retenus tant que le joueur reste immobile apres un `/tp` | branche `gaspezia-patch/teleport-recentre-chunks` | aucune (proposable) | PR Gaspezia/pumpkin (numero a recaler au merge groupe) | 2026-11-23 |
 | 56 | abandonne le 2026-12-22 : couvert upstream (#3238) ; Eclairage des cartes chargees : au relight d'un chunk charge sans lumiere, les heightmaps sont recalculees depuis les blocs (`ProtoChunk::recompute_heightmaps_from_blocks`) au lieu de la valeur stockee, souvent perimee ; un conteneur de lumiere uniforme `Empty(v>0)` est envoye (>= 1.18) et sauvegarde (Anvil et pump) en section pleine (`LightContainer::light_bytes`), il n'est plus lu comme noir ; reprend l'idee de Pumpkin-MC#2612 (partie ciel). |
 | 57 | abandonne le 2026-12-22 : couvert upstream (#3238) ; Eclairage des cartes chargees : au relight, le ciel repart de 0 (comme un chunk genere) et non de 15 ; sous un toit opaque, la descente de colonne s'arretait au premier bloc opaque et laissait le 15 de l'amorce dessous. |
 | 58 | abandonne le 2026-12-22 : couvert upstream (#3238) ; Eclairage : la lumiere du ciel se propage a l'interieur des chunks voisins (propagation sur tout le cache, plus sur la seule fenetre 18x18) ; plus de gel des cellules deja reclamees par une graine (reprend Pumpkin-MC#2733). |
@@ -833,6 +833,7 @@ Gaspezia/Backlogs#329. Trois fusions (`git merge`, pas de rebase) de l'amont : `
 | # | PR upstream | Preuve |
 |---|---|---|
 | 10 | #4889 `97fa128e2` | `set_forced` / `set_with_force`, meme code |
+| 54 | #4737 `0a9ab1304` | la vue est recentree a la confirmation (`confirm_teleport.rs`) ; le bot `teleport_recenter` confirme maintenant comme un vrai client et passe sans le patch |
 | 56 | #3238, #4925 | `refresh_heightmaps` (`worker_logic.rs`), `recompute_heightmaps_from_blocks` (`proto_chunk.rs`), `uniform_level` (`chunk/format/mod.rs`), `Empty(level)` envoye par `section()` (`light.rs`) |
 | 57 | #3238 | `process_loaded_chunk` repart de `LightContainer::new_empty(0)` |
 | 58 | #3238 | `lighting/engine/mod.rs` : `LightPropagator::propagate` parcourt tout le cache |
@@ -843,6 +844,8 @@ Gaspezia/Backlogs#329. Trois fusions (`git merge`, pas de rebase) de l'amont : `
 | 74 | #4955 `38ce91d3d` | notre contribution, `Player::change_selected_slot` |
 | 82 | #5095 `b8198bc7e` | notre contribution ; commit posterieur a la cible `95f537e27`, `use_item_on.rs` en est repris par avance |
 | 83 | #4924 `9dccd4ad4` | `retired` et `TrackingViewer` |
+
+Patch 82 : l'amont ne renvoie que le bloc clique quand la protection du spawn refuse le clic. Le fork renvoie aussi le voisin (`use_item_on.rs`, test bot `pose_ack`). Proposable upstream ; sans effet chez nous (`spawn_protection = 0`).
 
 Le test `uniform_light_is_sent_as_a_full_section` (patch 56) est retire : l'amont a `uniform_lit_section_below_terrain_gets_an_array`.
 
@@ -856,7 +859,6 @@ Le test `uniform_light_is_sent_as_a_full_section` (patch 56) est retire : l'amon
 | 18 | `hide-player` et `show-player` cherchent le joueur sur tout le serveur pour l'entree de tab, que l'amont partage entre les mondes (#5075). |
 | 41 | La branche 1.8 suit aussi `accepts_push_impulses` et ignore les charges de vent. |
 | 48 | Commande `/combat` retiree (aucun usage) ; `[pvp] combat`, `Server::set_combat_mode` et la fonction WIT restent. |
-| 54 | L'appel est dans `Player::send_teleport`. |
 | 79 | Changement de monde repris de la PR Pumpkin-MC#5035 : aucune attente entre la sortie d'un monde et l'entree dans l'autre. La garde de transit (patch 78) reste. A la connexion, la cle du spawn est celle du monde qui le porte (#4935). |
 | 80 | La regle amont de zone (`should_prevent_fall_damage_in_area`) reste retiree, avec l'assertion amont qui l'appelait. |
 | 85 | Un coup entierement bloque ouvre toujours la fenetre de 20 ticks. |
@@ -910,4 +912,4 @@ Le test `uniform_light_is_sent_as_a_full_section` (patch 56) est retire : l'amon
 | 2026-12-16 | aucun (patch 79 seul, sans fusion upstream) | aucun | - | harnais de bots `world_key` rouge puis vert, banc client 26.2 reel, clippy `pumpkin-core`, `pumpkin-protocol` et bots |
 | 2026-12-16 | aucun (patch 80 seul, sans fusion upstream) | aucun | - | GameTests `fall_damage_beside_cushioning_blocks` et `fall_damage_cushioning_blocks` rouges puis verts en CI |
 | 2026-12-22 | aucun (patch 90 seul, sans fusion upstream) | aucun | - | harnais de bots `held_item_broadcast` rouge puis vert, clippy `pumpkin-core`, `pumpkin-inventory` et bots |
-| 2026-12-22 | `upstream/master` @ `95f537e27`, en trois fusions, sur `rebase/329-amont` | 12, puis 17, puis 36 fichiers (voir « Mise a jour du 2026-12-22 ») | - | A COMPLETER |
+| 2026-12-22 | `upstream/master` @ `95f537e27`, en trois fusions, sur `rebase/329-amont` | 12, puis 17, puis 36 fichiers (voir « Mise a jour du 2026-12-22 ») | - | `cargo check`, clippy `-D warnings` et fmt verts ; 2 745 tests unitaires, 331 GameTests et 42 controles bots sans echec. Pas encore d'essai en jeu ni d'image. |

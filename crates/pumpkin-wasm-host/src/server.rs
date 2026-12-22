@@ -1601,6 +1601,14 @@ fn parse_memory_limit(content: &str) -> Option<u64> {
         .filter(|&bytes| bytes < 1 << 60)
 }
 
+const fn to_internal_dimension(dimension: Dimension) -> pumpkin_data::dimension::Dimension {
+    match dimension {
+        Dimension::Overworld => pumpkin_data::dimension::Dimension::OVERWORLD,
+        Dimension::Nether => pumpkin_data::dimension::Dimension::THE_NETHER,
+        Dimension::End => pumpkin_data::dimension::Dimension::THE_END,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{cpu_quota, parse_cpu_max, parse_memory_limit, working_set};
@@ -1639,13 +1647,5 @@ mod tests {
     fn current_process_usage_is_read() {
         let (_cpu_ms, rss) = super::current_process_usage().expect("process usage");
         assert!(rss > 0);
-    }
-}
-
-const fn to_internal_dimension(dimension: Dimension) -> pumpkin_data::dimension::Dimension {
-    match dimension {
-        Dimension::Overworld => pumpkin_data::dimension::Dimension::OVERWORLD,
-        Dimension::Nether => pumpkin_data::dimension::Dimension::THE_NETHER,
-        Dimension::End => pumpkin_data::dimension::Dimension::THE_END,
     }
 }

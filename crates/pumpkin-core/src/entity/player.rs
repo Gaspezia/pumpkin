@@ -6579,12 +6579,6 @@ impl Player {
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             }
         }
-        // Vanilla `ServerPlayer.teleportTo` -> `ChunkMap.move`: the view, the watchers and the
-        // tickets follow the player at once. Waiting for a move packet leaves the old area held
-        // while the player stands still after landing (no position change, no update).
-        if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id) {
-            crate::world::chunker::update_position(&player_arc);
-        }
     }
 
     /// `MovePlayer` at the current position and rotation, for the own client and watchers
