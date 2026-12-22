@@ -988,11 +988,16 @@ impl<'a> Explosion<'a> {
         blocks: &(impl BlockAccessor + ?Sized),
         legacy: bool,
     ) -> f32 {
+        // The ray walk starts 1e-7 behind its origin, so a sample on the top face of the floor
+        // an entity stands on starts inside the floor and is blocked: the whole feet row is lost
+        // (a fifth of the exposure). Lift the samples a hair. Modern combat lifts the centre with
+        // them: a blast standing on the floor would otherwise end every ray on its face. 1.8
+        // keeps its centre.
+        const LIFT: f64 = 1.0e-6;
+
         let bbox = entity.bounding_box.load();
-        // The modern ray walk starts 1e-7 behind its origin, so a sample on the top face of the
-        // floor an entity stands on starts inside the floor and is blocked: the whole feet row
-        // is lost (a fifth of the exposure). 1.8 has no such step, so lift the samples a hair.
-        let lift = if legacy { 1.0e-6 } else { 0.0 };
+        let centre_lift = if legacy { 0.0 } else { LIFT };
+        let centre = explosion_pos.add_raw(0.0, centre_lift, 0.0);
 
         let step_x = 1.0 / ((bbox.max.x - bbox.min.x) * 2.0 + 1.0);
         let step_y = 1.0 / ((bbox.max.y - bbox.min.y) * 2.0 + 1.0);
@@ -1018,13 +1023,13 @@ impl<'a> Explosion<'a> {
                     let o = bbox.min.y + (bbox.max.y - bbox.min.y) * l;
                     let p = bbox.min.z + (bbox.max.z - bbox.min.z) * m;
 
-                    let vec3d = Vector3::new(n + offset_x, o + lift, p + offset_z);
+                    let vec3d = Vector3::new(n + offset_x, o + LIFT, p + offset_z);
 
                     if pumpkin_world::clip::clip(
                         blocks,
                         &pumpkin_world::clip::ClipContext::new(
                             vec3d,
-                            *explosion_pos,
+                            centre,
                             pumpkin_world::clip::ClipBlock::Collider,
                             pumpkin_world::clip::ClipFluid::None,
                         ),
