@@ -845,6 +845,10 @@ Gaspezia/Backlogs#329. Trois fusions (`git merge`, pas de rebase) de l'amont : `
 | 82 | #5095 `b8198bc7e` | notre contribution ; commit posterieur a la cible `95f537e27`, `use_item_on.rs` en est repris par avance |
 | 83 | #4924 `9dccd4ad4` | `retired` et `TrackingViewer` |
 
+Patch 54, limite connue : l'amont ignore une confirmation dont l'id n'est plus le dernier. Un joueur teleporte loin plus vite que son aller-retour reseau ne voit sa vue suivre qu'a la fin de la serie. Aucun mode ne le fait. Si le besoin arrive : `chunker::update_position` a la fin de `Player::send_teleport`.
+
+Mondes crees par un plugin (amont #5003) : chaque monde lit son `level.dat` et son `game_rules.dat` au lieu de partager ceux du monde par defaut. `/gamerule` n'agit que sur le monde par defaut ; les regles qu'un mode ne pose pas viennent de la carte ; une vraie reapparition lit le point de spawn du monde par defaut. A verifier en staging.
+
 Patch 82 : l'amont ne renvoie que le bloc clique quand la protection du spawn refuse le clic. Le fork renvoie aussi le voisin (`use_item_on.rs`, test bot `pose_ack`). Proposable upstream ; sans effet chez nous (`spawn_protection = 0`).
 
 Le test `uniform_light_is_sent_as_a_full_section` (patch 56) est retire : l'amont a `uniform_lit_section_below_terrain_gets_an_array`.
