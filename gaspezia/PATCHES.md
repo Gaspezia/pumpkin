@@ -71,6 +71,7 @@ Depuis le 2026-12-07 (branche `gaspezia-next`, Gaspezia/Backlogs#293) : base `up
 | 83 | Une entite retiree par un plugin n'est plus renvoyee (spawn) a un joueur apres son `CRemoveEntities` : drapeau `removed` du `TrackedEntity`, pose et relu sous le verrou d'ecriture de `seen_by` | branche `fix/tracker-spawn-apres-retrait` | non (deja corrige en amont par `9dccd4ad4`, Pumpkin-MC#4924 ; a retirer a la synchronisation, Backlogs#329) | Gaspezia/Backlogs#373 | 2026-12-19 |
 | 84 | Le piétinement de la terre labouree (`FarmlandBlock::on_landed_upon`) tire `EntityChangeBlockEvent` (nouveau bloc `minecraft:dirt`) avant de la remplacer ; un plugin qui l'annule la garde, la chute reste subie (parite Paper `FarmlandBlock.fallOn`) | branche `fix/pietinement-evenement` | aucune (proposable) | PR Gaspezia/pumpkin (Gaspezia/Backlogs#377) | 2026-12-19 |
 | 85 | Un coup que le bouclier prend en entier ouvre quand meme la fenetre d'invulnerabilite (`hurt_cooldown` 20, `last_damage_taken` 0), comme vanilla `hurtServer` qui n'a pas de retour anticipe | branche `fix/shield-block-invulnerability` | aucune (proposable) | PR Gaspezia/pumpkin (Gaspezia/Backlogs#369) | 2026-12-20 |
+| 86 | En combat `legacy_1_8` seulement, un coup de projectile a 0 degat (boule de neige, oeuf, perle, canne) touche de nouveau un joueur : recul et fenetre d'invulnerabilite, sans perte de vie. Tout autre coup a 0 reste refuse, comme Paper et l'amont | branche `fix/projectiles-explosions` | non (filtre present en amont) | Gaspezia/Backlogs#390 | 2026-12-21 |
 | 37 | Combat PvP 1.8, lot 3 (L7, canne a peche) : lancer 1,5, gravite 0,04 puis trainee 0,92/0,5, accroche par un coup a 0 degat (recul et invulnerabilite), jamais de traction d'un joueur, flotteur retire si la canne n'est plus tenue | branche `gaspezia-patch/pvp18-rod` | aucune (propre au fork) | PR Gaspezia/pumpkin #39 | 2026-11-21 |
 | 36 | Combat PvP 1.8, lot 3 (L6, projectiles) : depart a l'oeil avec decalage lateral 0,16, imprecision gaussienne 0,0075, ordre deplacement-trainee-gravite des objets lances, fleche dans l'eau, marge de collision 0,3, tireur touchable apres 5 ticks, Frappe sans resistance, potion jetable | branche `gaspezia-patch/pvp18-projectiles` | aucune (propre au fork) | PR Gaspezia/pumpkin #38 | 2026-11-21 |
 | 18 | `hide-player` masque reellement le joueur cote client (destruction de l'entite, plus de spawn tant qu'il est cache, retrait de la tab list) ; `show-player` restaure | branche `gaspezia-patch/hide-player` | aucune (proposable) | PR Gaspezia/pumpkin (lot 3 du 2026-11-20) | 2026-11-20 |
@@ -727,6 +728,12 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - Non repris : `resolveMobResponsibleForDamage` (derniere cible du mob) et `hurtTime` sur un coup bloque en entier.
 - Test : GameTest `shield_block_opens_invulnerability_window` (`shield_blocking.rs`) : coup de face bloque, `hurt_cooldown` 20 et `last_damage_taken` 0, puis coup de dos dans la fenetre : subi en entier. Rouge sans le correctif (`hurt_cooldown` 0).
 - Proposable upstream : oui (`upstream/master` garde le meme retour anticipe, `living.rs` ~4895).
+
+### Patch 86 : en 1.8, un coup de projectile a 0 degat touche un joueur
+
+- Cause : `Player::damage_with_context` retourne `false` sur `amount == 0.0` (amont `87f8822ac`, Pumpkin-MC#4604), meme en `legacy_1_8` : plus de recul ni d'accroche pour la boule de neige, l'oeuf, la perle et la canne 1.8 (patch 37).
+- Correctif : le filtre laisse passer un degat a 0 si le combat est en `legacy_1_8` ET si le type de degat est un projectile (`minecraft:is_projectile`). Tout le reste reste refuse, comme Paper 26.2 `LivingEntity.hurtServer` sur un `ServerPlayer` (mesure). En paisible, un degat qui suit la difficulte retourne `false`.
+- Test : GameTests `zero_damage_projectiles_push_a_player` (moderne : pas de recul ; 1.8 : recul ; splash de degats arrondi a 0 : rien dans les deux modes), `legacy_rod_hooks_a_player`, `refused_hits_on_a_player`, `zero_damage_hits.rs`.
 
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 

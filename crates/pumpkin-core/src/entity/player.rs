@@ -5847,13 +5847,19 @@ impl Player {
         let mut amount = amount;
         if scales_with_difficulty {
             amount = match self.world().level_info.load().difficulty {
-                Difficulty::Peaceful => 0.0,
+                // `CraftBukkit` refuses the hit outright.
+                Difficulty::Peaceful => return false,
                 Difficulty::Easy => (amount / 2.0 + 1.0).min(amount),
                 Difficulty::Normal => amount,
                 Difficulty::Hard => amount * 3.0 / 2.0,
             };
         }
-        if amount == 0.0 {
+        // A 0 damage hit is refused, like Paper. 1.8 combat lets a projectile's through
+        // (snowball, egg, rod): knockback, no health lost.
+        if amount == 0.0
+            && !(self.world().combat_mode().is_legacy()
+                && damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_PROJECTILE))
+        {
             return false;
         }
         self.living_entity

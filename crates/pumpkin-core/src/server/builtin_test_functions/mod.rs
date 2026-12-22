@@ -48,6 +48,7 @@ mod tracker_removed_entity;
 mod tripwire;
 mod walls_stairs_and_shapes;
 mod world_interaction;
+mod zero_damage_hits;
 
 use std::sync::{Arc, Once};
 
@@ -117,6 +118,9 @@ pub fn ensure_builtin_test_functions_registered() {
         register_test_function("pumpkin:tnt_blocked_by_shield_still_pushes", shield_blocking::test_tnt_blocked_by_shield_still_pushes);
         register_test_function("pumpkin:tnt_cancelled_damage_does_not_push", shield_blocking::test_tnt_cancelled_damage_does_not_push);
         register_test_function("pumpkin:shield_block_opens_invulnerability_window", shield_blocking::test_shield_block_opens_invulnerability_window);
+        register_test_function("pumpkin:zero_damage_projectiles_push_a_player", zero_damage_hits::test_zero_damage_projectiles_push_a_player);
+        register_test_function("pumpkin:legacy_rod_hooks_a_player", zero_damage_hits::test_legacy_rod_hooks_a_player);
+        register_test_function("pumpkin:refused_hits_on_a_player", zero_damage_hits::test_refused_hits_on_a_player);
         register_test_function("pumpkin:tracker_no_spawn_after_removal", tracker_removed_entity::test_tracker_no_spawn_after_removal);
         register_test_function("pumpkin:world_block_use_and_break", world_interaction::test_world_block_use_and_break);
         register_test_function("pumpkin:shulker_box_open_blocked", world_interaction::test_shulker_box_open_blocked);
