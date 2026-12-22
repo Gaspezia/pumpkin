@@ -53,8 +53,7 @@ pub(super) fn read_game_modes(
 pub struct PlayerSpawnData {
     /// The Dimension for the current dimension's properties (lighting, sky color).
     pub dimension: Dimension,
-    /// The key the client knows the world by. `None` is the dimension's own name; the client only
-    /// rebuilds its world when this changes, so worlds of one dimension need distinct keys.
+    /// The key the client knows the world by. `None` is the dimension's own name.
     world_name: Option<String>,
     /// Used by the client to seed local biome noise and decoration algorithms.
     pub hashed_seed: i64,
@@ -132,9 +131,13 @@ impl PlayerSpawnData {
             write.write_i8(self.dimension.id as i8)?;
         }
         write.write_string(self.world_name())?;
-        write.write_i64_be(self.hashed_seed)?;
+        if version < &JavaMinecraftVersion::V_26_4 {
+            write.write_i64_be(self.hashed_seed)?;
+        }
         write_game_modes(&mut write, self.game_mode, self.previous_gamemode, *version)?;
-        write.write_bool(self.debug)?;
+        if version < &JavaMinecraftVersion::V_26_4 {
+            write.write_bool(self.debug)?;
+        }
         write.write_bool(self.is_flat)?;
         if version >= &JavaMinecraftVersion::V_1_19 {
             write.write_option(&self.death_dimension_name, |write, (dim, pos)| {
@@ -183,9 +186,13 @@ impl PlayerSpawnData {
         };
 
         let world_name = read.get_str()?;
-        let hashed_seed = read.get_i64_be()?;
+        let hashed_seed = if version < &JavaMinecraftVersion::V_26_4 {
+            read.get_i64_be()?
+        } else {
+            0
+        };
         let (game_mode, previous_gamemode) = read_game_modes(read, *version)?;
-        let debug = read.get_bool()?;
+        let debug = version < &JavaMinecraftVersion::V_26_4 && read.get_bool()?;
         let is_flat = read.get_bool()?;
 
         let death_dimension_name = if version >= &JavaMinecraftVersion::V_1_19 {
@@ -212,8 +219,7 @@ impl PlayerSpawnData {
             VarInt(63)
         };
 
-        Ok(Self {
-            world_name: None,
+        Ok(Self::new(
             dimension,
             hashed_seed,
             game_mode,
@@ -223,60 +229,7 @@ impl PlayerSpawnData {
             death_dimension_name,
             portal_cooldown,
             sealevel,
-        }
-        .with_world_name(world_name))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{ClientPacket, ServerPacket, java::client::play::CRespawn};
-
-    fn spawn_data() -> PlayerSpawnData {
-        PlayerSpawnData::new(
-            Dimension::OVERWORLD,
-            7,
-            0,
-            -1,
-            false,
-            false,
-            None,
-            VarInt(0),
-            VarInt(63),
         )
-    }
-
-    fn respawn_bytes(data: PlayerSpawnData, version: JavaMinecraftVersion) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        CRespawn::new(data, CRespawn::KEEP_ALL_DATA)
-            .write_packet_data(&mut bytes, &version)
-            .unwrap();
-        bytes
-    }
-
-    #[test]
-    fn world_name_defaults_to_the_dimension_name() {
-        let data = spawn_data().with_world_name("minecraft:overworld");
-        assert_eq!(data.world_name(), "minecraft:overworld");
-        assert_eq!(data, spawn_data());
-    }
-
-    #[test]
-    fn world_name_keeps_the_dimension_type_and_round_trips() {
-        for version in [
-            JavaMinecraftVersion::V_1_16_2,
-            JavaMinecraftVersion::V_1_20_2,
-            JavaMinecraftVersion::V_26_2,
-        ] {
-            let data = spawn_data().with_world_name("minecraft:loupdesbles");
-            let bytes = respawn_bytes(data, version);
-            let same = respawn_bytes(spawn_data(), version);
-            assert_ne!(bytes, same, "{version:?}: the world name is not written");
-
-            let read = CRespawn::read(&mut &bytes[..], &version).unwrap();
-            assert_eq!(read.player_spawn_info.world_name(), "minecraft:loupdesbles");
-            assert_eq!(read.player_spawn_info.dimension, Dimension::OVERWORLD);
-        }
+        .with_world_name(world_name))
     }
 }

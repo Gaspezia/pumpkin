@@ -4,11 +4,10 @@ use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{
     AttackRangeImpl, ConsumableImpl, ConsumeAnimation, CustomDataImpl, CustomNameImpl,
-    DataComponentImpl, IdOr, ItemNameImpl,
+    DataComponentImpl, ItemNameImpl,
 };
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_util::text::TextComponent;
@@ -18,7 +17,7 @@ use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `[pvp] combat = "legacy_1_8"`: swords go out with the components that give a 26.x client the
-/// 1.8 blocking pose and reach. Set at server start, then by `/combat`.
+/// 1.8 blocking pose and reach. Set at server start, then by `Server::set_combat_mode`.
 static LEGACY_SWORD_COMPONENTS: AtomicBool = AtomicBool::new(false);
 
 pub fn set_legacy_sword_components(enabled: bool) {
@@ -51,7 +50,7 @@ fn wire_stack_with(stack: &ItemStack, legacy: bool) -> Cow<'_, ItemStack> {
                     // 30 days, under the `i32` limit in ticks
                     2_592_000.0,
                     ConsumeAnimation::Block,
-                    IdOr::Id(Sound::IntentionallyEmpty),
+                    None,
                     false,
                     Cow::Borrowed(&[]),
                 )
@@ -515,14 +514,36 @@ impl ItemStackSerializer<'_> {
         read: &mut impl NetworkReadExt,
         _version: &JavaMinecraftVersion,
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
+        let (item, count, patch) = Self::read_template_parts(read)?;
+        let count =
+            u8::try_from(count).map_err(|_| ReadingError::Message("Invalid item count!".into()))?;
+        Ok(ItemStackSerializer(Cow::Owned(
+            ItemStack::new_with_component(count, item, patch.finish()),
+        )))
+    }
+
+    /// Consume a template without narrowing its `VarInt` count to an inventory stack count.
+    pub(crate) fn skip_template(read: &mut impl NetworkReadExt) -> Result<(), ReadingError> {
+        Self::read_template_parts(read).map(|_| ())
+    }
+
+    fn read_template_parts(
+        read: &mut impl NetworkReadExt,
+    ) -> Result<(&'static Item, i32, PatchBuilder), ReadingError> {
         let raw_item_id = read.get_var_int()?;
-        let item_count = read.get_var_int()?;
+        let item_count = read.get_var_int()?.0;
 
         let item_id_u16: u16 = raw_item_id
             .0
             .try_into()
             .map_err(|_| ReadingError::Message("Invalid item id!".into()))?;
         let item = Item::from_id(item_id_u16).unwrap_or(&Item::AIR);
+
+        if item_count == 0 || item == &Item::AIR {
+            return Err(ReadingError::Message(
+                "Can't read empty item stack template".into(),
+            ));
+        }
 
         let num_to_add = read.get_var_int()?.0;
         let num_to_remove = read.get_var_int()?.0;
@@ -558,23 +579,11 @@ impl ItemStackSerializer<'_> {
             patch.push(read_component_id(read)?, None);
         }
 
-        let item_count_u8: u8 = item_count
-            .0
-            .try_into()
-            .map_err(|_| ReadingError::Message("Invalid item count!".into()))?;
-
-        let stack = ItemStack::new_with_component(item_count_u8, item, patch.finish());
-        if stack.is_empty() {
-            return Err(ReadingError::Message(
-                "Can't read empty item stack template".into(),
-            ));
-        }
-
-        Ok(ItemStackSerializer(Cow::Owned(stack)))
+        Ok((item, item_count, patch))
     }
 
     pub fn write(&self, write: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        self.write_with_version(write, &JavaMinecraftVersion::V_26_3)
+        self.write_with_version(write, &JavaMinecraftVersion::V_26_4)
     }
 
     pub fn read_length_prefixed_optional(
@@ -917,7 +926,7 @@ impl ItemStackTemplateSerializer<'_> {
     }
 
     pub fn write(&self, write: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        self.write_with_version(write, &JavaMinecraftVersion::V_26_3)
+        self.write_with_version(write, &JavaMinecraftVersion::V_26_4)
     }
 }
 
@@ -940,7 +949,7 @@ impl ItemStackOptionalTemplateSerializer<'_> {
     }
 
     pub fn write(&self, write: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        self.write_with_version(write, &JavaMinecraftVersion::V_26_3)
+        self.write_with_version(write, &JavaMinecraftVersion::V_26_4)
     }
 }
 
@@ -990,12 +999,13 @@ mod tests {
     };
 
     /// The versions whose item stack encoding carries a component patch.
-    const COMPONENT_VERSIONS: [JavaMinecraftVersion; 5] = [
+    const COMPONENT_VERSIONS: [JavaMinecraftVersion; 6] = [
         JavaMinecraftVersion::V_1_20_5,
         JavaMinecraftVersion::V_1_21_4,
         JavaMinecraftVersion::V_1_21_5,
         JavaMinecraftVersion::V_26_1,
         JavaMinecraftVersion::V_26_3,
+        JavaMinecraftVersion::V_26_4,
     ];
 
     fn component_body(id: DataComponent, value: &dyn DataComponentImpl) -> Vec<u8> {
@@ -1166,7 +1176,7 @@ mod tests {
         assert!(
             ItemStackSerializer::read_template0(
                 &mut bytes.as_slice(),
-                &JavaMinecraftVersion::V_26_3
+                &JavaMinecraftVersion::V_26_4
             )
             .is_err(),
             "component id {wire_id} must not decode as a template"
@@ -1250,7 +1260,7 @@ mod tests {
         assert_last_wins(
             &ItemStackSerializer::read_template0(
                 &mut bytes.as_slice(),
-                &JavaMinecraftVersion::V_26_3,
+                &JavaMinecraftVersion::V_26_4,
             )
             .unwrap()
             .to_stack(),
@@ -1428,7 +1438,7 @@ mod tests {
 
         let mut bytes = Vec::new();
         serializer
-            .write_with_version(&mut bytes, &JavaMinecraftVersion::V_26_3)
+            .write_with_version(&mut bytes, &JavaMinecraftVersion::V_26_4)
             .unwrap();
 
         let stack = ItemStackSerializer::read(&mut bytes.as_slice())

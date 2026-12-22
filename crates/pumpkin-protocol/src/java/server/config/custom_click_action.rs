@@ -1,11 +1,13 @@
 use crate::{
-    ServerPacket,
-    java::server::play::{read_custom_click_payload, write_custom_click_payload},
-    ser::{NetworkReadSliceExt, ReadingError, WritingError},
+    ServerPacket, VarInt,
+    ser::{NetworkReadExt, NetworkReadSliceExt, NetworkWriteExt, ReadingError, WritingError},
 };
 use pumpkin_data::packet::serverbound::config::CUSTOM_CLICK_ACTION;
 use pumpkin_macros::java_packet;
+use pumpkin_nbt::{BYTE_ID, END_ID, LONG_ARRAY_ID};
 use pumpkin_util::version::JavaMinecraftVersion;
+
+const MAX_PAYLOAD_SIZE: usize = 65_536;
 
 #[java_packet(CUSTOM_CLICK_ACTION)]
 pub struct SCustomClickAction<'a> {
@@ -14,11 +16,21 @@ pub struct SCustomClickAction<'a> {
 }
 
 impl<'a> ServerPacket<'a> for SCustomClickAction<'a> {
-    fn read(bytebuf: &mut &'a [u8], version: &JavaMinecraftVersion) -> Result<Self, ReadingError> {
-        Ok(Self {
-            action_id: bytebuf.get_str_borrowed()?,
-            payload: read_custom_click_payload(bytebuf, version)?,
-        })
+    fn read(bytebuf: &mut &'a [u8], _version: &JavaMinecraftVersion) -> Result<Self, ReadingError> {
+        let action_id = bytebuf.get_str_borrowed()?;
+        let length = bytebuf.get_var_int()?.0;
+        let tag = bytebuf.read_remaining_slice_borrowed(MAX_PAYLOAD_SIZE)?;
+        if usize::try_from(length) != Ok(tag.len()) {
+            return Err(ReadingError::Message(
+                "Invalid custom click payload length".into(),
+            ));
+        }
+        let payload = match tag {
+            [END_ID] => None,
+            [BYTE_ID..=LONG_ARRAY_ID, _, ..] => Some(tag),
+            _ => return Err(ReadingError::Message("Invalid custom click tag".into())),
+        };
+        Ok(Self { action_id, payload })
     }
 }
 
@@ -26,10 +38,15 @@ impl crate::ClientPacket for SCustomClickAction<'_> {
     fn write_packet_data(
         &self,
         mut write: impl std::io::Write,
-        version: &JavaMinecraftVersion,
+        _version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        use crate::ser::NetworkWriteExt;
+        let tag = match self.payload {
+            None => &[END_ID][..],
+            Some(tag @ [BYTE_ID..=LONG_ARRAY_ID, _, ..]) if tag.len() <= MAX_PAYLOAD_SIZE => tag,
+            Some(_) => return Err(WritingError::Message("Invalid custom click payload".into())),
+        };
         write.write_string(self.action_id)?;
-        write_custom_click_payload(&mut write, self.payload, version)
+        write.write_var_int(&VarInt(tag.len() as i32))?;
+        write.write_slice(tag)
     }
 }

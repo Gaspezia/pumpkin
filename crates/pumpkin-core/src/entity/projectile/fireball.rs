@@ -28,6 +28,27 @@ pub struct FireballEntity {
 }
 
 impl FireballEntity {
+    fn explode(&self) {
+        let world = self.get_entity().world.load();
+        // Explodes where the fireball is, which is the hit point after the move. 1.8 explodes at
+        // the position the fireball had before the step that hit (`legacy_1_8`).
+        let center = if world.combat_mode().is_legacy() {
+            self.get_entity().last_pos.load()
+        } else {
+            self.get_entity().pos.load()
+        };
+        let mut explosion = crate::world::explosion::Explosion::new(
+            self.get_explosion_power(),
+            center,
+            world.get_block_interaction(crate::world::ExplosionInteraction::Mob),
+        )
+        .with_source(self);
+        if self.is_incendiary() {
+            explosion = explosion.with_fire();
+        }
+        world.run_explosion(&explosion);
+    }
+
     #[must_use]
     pub fn new(entity: Entity) -> Self {
         let thrown = ThrownItemEntity {
@@ -123,6 +144,10 @@ impl EntityBase for FireballEntity {
         self.thrown.on_deflection(by_attack);
     }
 
+    fn projectile_acceleration_power(&self) -> Option<f64> {
+        Some(self.thrown.acceleration_power())
+    }
+
     fn write_custom_nbt(&self, nbt: &mut NbtCompound) {
         self.thrown.write_nbt(nbt);
         if let Some(item) = self.get_item().to_nbt() {
@@ -162,6 +187,7 @@ impl EntityBase for FireballEntity {
             HurtingProjectile::LIQUID_INERTIA,
             true,
             |_| true,
+            || self.explode(),
         );
     }
 
@@ -199,24 +225,14 @@ impl EntityBase for FireballEntity {
                 Some(self),
                 owner.as_deref(),
             );
+            crate::enchantment::EnchantmentHelper::do_post_attack_effects(
+                entity.as_ref(),
+                owner.as_deref(),
+                Some(self),
+                damage_type,
+            );
         }
 
-        // Explodes where the fireball is, which is the hit point after the move. 1.8 explodes at
-        // the position the fireball had before the step that hit (`legacy_1_8`).
-        let center = if world.combat_mode().is_legacy() {
-            self.get_entity().last_pos.load()
-        } else {
-            self.get_entity().pos.load()
-        };
-        let mut explosion = crate::world::explosion::Explosion::new(
-            self.get_explosion_power(),
-            center,
-            world.get_block_interaction(crate::world::ExplosionInteraction::Mob),
-        )
-        .with_source(self);
-        if self.is_incendiary() {
-            explosion = explosion.with_fire();
-        }
-        world.run_explosion(&explosion);
+        self.explode();
     }
 }

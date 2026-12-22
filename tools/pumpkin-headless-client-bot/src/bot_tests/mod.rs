@@ -14,6 +14,7 @@ mod rider_recenter;
 mod spectator_chunks;
 mod status_ping;
 mod teleport_recenter;
+mod world_border;
 mod world_key;
 
 use std::{net::SocketAddr, sync::Arc};
@@ -39,8 +40,16 @@ pub async fn run_bot_tests(
         plugin_passengers::run_plugin_passengers_test(server, summary_lines)?;
     }
 
-    if selected("login_and_movement") || selected("peaceful_despawn") {
-        let (bot1, bot2) =
+    if [
+        "login_and_movement",
+        "peaceful_despawn",
+        "attack_event",
+        "world_border",
+    ]
+    .into_iter()
+    .any(selected)
+    {
+        let (mut bot1, bot2) =
             login_and_movement::run_login_and_movement_tests(server, addr, summary_lines).await?;
 
         if selected("peaceful_despawn") {
@@ -54,6 +63,13 @@ pub async fn run_bot_tests(
             player.world().level.get_or_fetch_chunk(chunk, |_| ()).await;
             peaceful_despawn::run_peaceful_despawn_test(server, &bot1, summary_lines)?;
             peaceful_despawn::run_mid_tick_difficulty_test(server, &bot1, summary_lines)?;
+        }
+
+        if selected("attack_event") {
+            attack_event::run_attack_event_test(server, &mut bot1, summary_lines).await?;
+        }
+        if selected("world_border") {
+            world_border::run_world_border_test(server, &mut bot1, summary_lines).await?;
         }
 
         drop(bot1);
@@ -70,10 +86,6 @@ pub async fn run_bot_tests(
 
     if selected("spectator_chunks") {
         spectator_chunks::run_spectator_chunks_test(server, addr, summary_lines).await?;
-    }
-
-    if selected("attack_event") {
-        attack_event::run_attack_event_test(server, addr, summary_lines).await?;
     }
 
     if selected("explosion_knockback") {

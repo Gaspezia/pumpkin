@@ -176,13 +176,7 @@ impl Player {
             Self::broadcast_hit_animation(&world, victim_entity.entity_id, false);
         }
 
-        self.living_entity
-            .last_attacking_id
-            .store(victim_entity.entity_id, Ordering::Relaxed);
-        self.living_entity.last_attack_time.store(
-            attacker_entity.tick_count.load(Ordering::Relaxed),
-            Ordering::Relaxed,
-        );
+        self.living_entity.set_last_hurt_mob(victim.as_ref());
 
         let durability_cost = Self::combat_weapon_durability_cost(&item_stack);
         self.damage_held_item(durability_cost);

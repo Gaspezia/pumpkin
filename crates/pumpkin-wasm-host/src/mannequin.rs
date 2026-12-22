@@ -189,7 +189,8 @@ mod tests {
                 folder.path().to_path_buf(),
                 0,
                 dimension.clone(),
-            ),
+            )
+            .expect("the level opens"),
             Arc::new(ArcSwap::from_pointee(LevelData::default(Seed(0)))),
             dimension,
             default_registry(),

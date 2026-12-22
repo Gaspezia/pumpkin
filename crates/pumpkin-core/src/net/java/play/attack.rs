@@ -15,7 +15,7 @@ impl JavaClient {
         let target: Option<Arc<dyn EntityBase>> = player_target
             .as_ref()
             .map(|p| Arc::clone(p) as Arc<dyn EntityBase>)
-            .or_else(|| world.get_entity_by_id(entity_id.0));
+            .or_else(|| world.get_entity_or_part(entity_id.0));
         // Vanilla ignores a target that is gone, like a cart broken by the previous hit.
         let Some(target) = target else {
             return;
@@ -38,9 +38,6 @@ impl JavaClient {
             );
             return;
         }
-        // Gaspezia patch 67: since 1.21.11 a left click is this packet, not `Interact(Attack)`. Without
-        // this event a plugin never saw a left click on a non-living entity (hologram `interaction`).
-        // It is fired before the PvP switch, like the `Interact` path, so a lobby with PvP off still gets it.
         let event = server.plugin_manager.fire_blocking(
             server,
             PlayerInteractEntityEvent::new(
@@ -52,7 +49,6 @@ impl JavaClient {
             ),
         );
         let config = &server.advanced_config.pvp;
-        // A listener may rewrite the action, swap the target or remove it: only a still valid attack goes on.
         if event.cancelled || event.action != ActionType::Attack || !config.enabled {
             return;
         }
