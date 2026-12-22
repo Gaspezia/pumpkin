@@ -1,11 +1,14 @@
 use crate::entity::projectile::owner::ProjectileOwner;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
 
 use crate::{
     entity::{Entity, EntityBase, projectile::ThrownItemEntity},
     server::Server,
+    world::World,
 };
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::world::WorldEvent;
 use pumpkin_data::{Block, BlockId};
 use pumpkin_protocol::java::client::play::CWorldEvent;
 use pumpkin_util::math::vector3::Vector3;
@@ -55,26 +58,22 @@ impl SplashPotionEntity {
 
 const SPLASH_RANGE_SQ: f64 = 16.0;
 
-/// Particles (2002/2007) are silent on the client: the break sound is its own level event
-/// (1053/1054) that vanilla sends unless the potion is silent.
+/// The break sound is its own world event, separate from the particles, and a silent potion skips it.
 pub(crate) fn play_break_sound(
     entity: &Entity,
-    world: &Arc<crate::world::World>,
+    world: &World,
     has_instant: bool,
     block_pos: BlockPos,
 ) {
-    if entity.silent.load(std::sync::atomic::Ordering::Relaxed) {
+    if entity.silent.load(Ordering::Relaxed) {
         return;
     }
-    world.sync_world_event(
-        if has_instant {
-            pumpkin_data::world::WorldEvent::SoundInstantPotionSplash
-        } else {
-            pumpkin_data::world::WorldEvent::SoundSpellPotionSplash
-        },
-        block_pos,
-        0,
-    );
+    let sound = if has_instant {
+        WorldEvent::SoundInstantPotionSplash
+    } else {
+        WorldEvent::SoundSpellPotionSplash
+    };
+    world.sync_world_event(sound, block_pos, 0);
 }
 
 fn is_water_potion(stack: &ItemStack) -> bool {

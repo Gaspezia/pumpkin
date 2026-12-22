@@ -73,13 +73,13 @@ pub fn generate_single_chunk_with_radius(
                 block_registry,
                 &LightingEngineConfig::Default,
             );
-        } else {
-            cache.advance(
-                stage,
-                generator,
-                block_registry,
-                &LightingEngineConfig::Default,
-            );
+        } else if !cache.advance(
+            stage,
+            generator,
+            block_registry,
+            &LightingEngineConfig::Default,
+        ) {
+            break;
         }
     }
 
@@ -191,6 +191,19 @@ mod tests {
         );
     }
 
+    /// Puts a chunk's light back in the state a freshly generated chunk starts from (all 0),
+    /// as the relight branch of `process_loaded_chunk` does.
+    fn reset_light_for_relight(proto: &mut crate::ProtoChunk) {
+        use crate::chunk::format::LightContainer;
+        let section_count = proto.light.sky_light.len();
+        proto.light.sky_light = (0..section_count)
+            .map(|_| LightContainer::new_empty(0))
+            .collect();
+        proto.light.block_light = (0..section_count)
+            .map(|_| LightContainer::new_empty(0))
+            .collect();
+    }
+
     /// Builds a 3x3 `Cache` of loaded-looking chunks (light reset exactly as the relight branch of
     /// `process_loaded_chunk` does), runs the Lighting stage and returns the centre chunk.
     fn relight_3x3(fill: impl Fn(i32, i32, &mut crate::ProtoChunk)) -> crate::ProtoChunk {
@@ -215,7 +228,6 @@ mod tests {
         is_loaded: impl Fn(i32, i32) -> bool,
     ) -> crate::chunk_system::Cache {
         use crate::chunk_system::Cache;
-        use crate::chunk_system::worker_logic::reset_light_for_relight;
         use pumpkin_config::lighting::LightingEngineConfig;
 
         let world_gen = get_world_gen(
@@ -608,7 +620,7 @@ mod tests {
         }
         assert_eq!(non_air, 59);
         // Depends on block state ids, so it moves whenever the registry is renumbered.
-        assert_eq!(hash, 0x2616_4d4b_ea29_023f);
+        assert_eq!(hash, 0xdbc1_532a_033d_9d9c);
         assert!(chunk.pending_block_entities.iter().any(|nbt| {
             nbt.get_string("id") == Some("minecraft:skull")
                 && nbt.get_int("x") == Some(-4888)

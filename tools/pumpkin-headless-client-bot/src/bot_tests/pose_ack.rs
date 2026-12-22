@@ -37,6 +37,7 @@ use pumpkin_protocol::{
 use pumpkin_util::{
     GameMode,
     math::{position::BlockPos, vector3::Vector3},
+    permission::PermissionLvl,
 };
 use tokio::{
     sync::{Notify, mpsc},
@@ -320,9 +321,19 @@ pub async fn run_pose_ack_test(
         );
         tick(server, 5).await;
 
-        // The three cancellations always all run, so a failure of one does not hide the others.
+        // The cancellations always all run, so a failure of one does not hide the others.
         let mut failures: Vec<String> = Vec::new();
         let mut cancelled_ok = true;
+        // The spawn protection refuses the click before any event.
+        if !world.is_in_spawn_protection(&player, &clicked) {
+            return Err("pose_ack: the clicked block is not in the spawn protection".to_string());
+        }
+        if let Err(err) = cancelled(server, &log, &out, clicked, "spawn_protection").await {
+            cancelled_ok = false;
+            failures.push(err);
+        }
+        // An operator is not concerned by it: the events below are reached.
+        player.permission_lvl.store(PermissionLvl::Four);
         for (label, flag) in [
             ("interact", &probe.interact),
             ("can_build", &probe.can_build),

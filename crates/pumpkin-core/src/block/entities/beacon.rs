@@ -341,6 +341,10 @@ impl BlockEntity for BeaconBlockEntity {
         self.metadata.get_custom_name()
     }
 
+    fn is_ticking(&self) -> bool {
+        true
+    }
+
     fn tick(&self, world: &Arc<World>) {
         // Check properties every 80 ticks matching Java
         if world.get_time_of_day() % 80 == 0 {
@@ -351,6 +355,14 @@ impl BlockEntity for BeaconBlockEntity {
                 self.apply_effects(world, levels);
             }
         }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::Relaxed)
+    }
+
+    fn clear_dirty(&self) {
+        self.dirty.store(false, Ordering::Relaxed);
     }
 
     fn chunk_data_nbt(&self) -> Option<NbtCompound> {

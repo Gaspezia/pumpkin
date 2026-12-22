@@ -37,8 +37,14 @@ impl JavaClient {
         ));
 
         if hit.is_miss {
-            let event =
-                PlayerInteractEvent::new(player, InteractAction::LeftClickAir, &Block::AIR, None);
+            let event = PlayerInteractEvent::new(
+                player,
+                InteractAction::LeftClickAir,
+                &Block::AIR,
+                None,
+                None,
+                hand,
+            );
             send_cancellable_blocking! {{
                 &server;
                 event;
@@ -53,15 +59,14 @@ impl JavaClient {
             if gamemode == GameMode::Adventure {
                 let world = player.world();
                 let block = world.get_block(&hit.block_pos);
-                if left_click_block_from_swing(
-                    gamemode,
-                    player.cannot_mine_block(Some(server), block, gamemode),
-                ) {
+                if left_click_block_from_swing(gamemode, player.block_action_restricted(block)) {
                     let event = PlayerInteractEvent::new(
                         player,
                         InteractAction::LeftClickBlock,
                         block,
                         Some(hit.block_pos),
+                        Some(hit.direction),
+                        hand,
                     );
                     send_cancellable_blocking! {{
                         &server;

@@ -1,5 +1,5 @@
 // Build de l'image de base Pumpkin (fork Gaspezia). Branches construites : `gaspezia` et `gaspezia-next`.
-//   rust   : cargo build --release -p pumpkin --features plugin-v0_2
+//   rust   : cargo build --release -p pumpkin
 //   kaniko : image runtime (gaspezia/Dockerfile) -> docker-private-mc/pumpkin:<sha complet>
 //            + :gaspezia pour la branche `gaspezia` seulement (`gaspezia-next` ne pousse que le sha)
 // Si le build manque de memoire : gaspezia/build-local.sh (a noter dans le journal du pilote).
@@ -91,7 +91,7 @@ spec:
             USED_MB=$(du -sm /cache | cut -f1); QUOTA_MB=40960
             echo "Occupation du cache cargo : ${USED_MB} Mo sur ${QUOTA_MB} Mo ($((USED_MB * 100 / QUOTA_MB)) %)"
             if [ $((USED_MB * 100 / QUOTA_MB)) -gt 75 ]; then echo "> 75 % : nettoyage de $CARGO_TARGET_DIR"; rm -rf "$CARGO_TARGET_DIR"; fi
-            cargo build --release -p pumpkin --features plugin-v0_2
+            cargo build --release -p pumpkin
             mkdir -p target/release
             cp "$CARGO_TARGET_DIR/release/pumpkin" target/release/pumpkin
             ls -l target/release/pumpkin

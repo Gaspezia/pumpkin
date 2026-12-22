@@ -44,8 +44,7 @@ use crate::screen_handler::{InventoryPlayer, ScreenHandlerBehaviour};
 pub struct SyncHandler {
     /// The player to synchronize inventory updates with.
     ///
-    /// None until `store_player` is called to attach a player. Weak: the player owns this
-    /// handler, so a strong reference would keep every disconnected player alive.
+    /// None until `store_player` is called to attach a player.
     player: Mutex<Option<Weak<dyn InventoryPlayer>>>,
 }
 
@@ -66,16 +65,18 @@ impl SyncHandler {
 
     /// Stores the player to synchronize with.
     ///
-    /// Must be called before any sync operations.
-    pub fn store_player<P: InventoryPlayer + 'static>(&self, player: &Arc<P>) {
-        let player: Weak<P> = Arc::downgrade(player);
+    /// The caller keeps ownership of the player for the lifetime of the session.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Keep the public API accepting Arc<Player> by coercion to Arc<dyn InventoryPlayer>"
+    )]
+    pub fn store_player(&self, player: Arc<dyn InventoryPlayer>) {
         self.player
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .replace(player);
+            .replace(Arc::downgrade(&player));
     }
 
-    /// The attached player, if any and still alive.
     fn player(&self) -> Option<Arc<dyn InventoryPlayer>> {
         self.player
             .lock()

@@ -63,8 +63,9 @@ fn fly_until_hit(
     Ok(None)
 }
 
-/// A snowball and an egg deal 0 damage to a player. Modern combat refuses the hit, like Paper
-/// `LivingEntity.hurtServer`; 1.8 pushes the player and takes no health. A splash of instant damage
+/// A snowball and an egg deal 0 damage to a player. Modern combat refuses the egg's hit, and lets the
+/// snowball push since 26.4 (item tag `knocks_back_players_even_with_zero_damage`); 1.8 pushes the
+/// player with both. No health is lost. A splash of instant damage
 /// rounded down to 0 is no projectile damage: nothing happens in either mode.
 pub(super) async fn test_zero_damage_projectiles_push_a_player(
     test: GameTestContext,
@@ -80,8 +81,9 @@ pub(super) async fn test_zero_damage_projectiles_push_a_player(
         .ok_or_else(|| GameTestError::World("Server stopped".to_string()))?;
     let previous_mode = server.combat_mode();
 
-    for (mode, pushes) in [(CombatMode::Modern, false), (CombatMode::Legacy1_8, true)] {
+    for mode in [CombatMode::Modern, CombatMode::Legacy1_8] {
         for kind in ["minecraft:snowball", "minecraft:egg"] {
+            let pushes = mode.is_legacy() || kind == "minecraft:snowball";
             let projectile = test
                 .spawn_entity(kind, Vector3::new(2.5, 2.0, VICTIM_Z - 2.0))
                 .await?;

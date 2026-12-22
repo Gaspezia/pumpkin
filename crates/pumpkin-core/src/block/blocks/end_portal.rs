@@ -30,14 +30,11 @@ impl BlockBehaviour for EndPortalBlock {
         }
         args.entity
             .get_entity()
-            .try_use_portal(target_world, *args.position);
+            .try_use_portal(args.entity, target_world, *args.position);
     }
 
     fn placed(&self, args: PlacedArgs<'_>) {
         let nbt = EndPortalBlockEntity::create_nbt(*args.position);
         args.world.add_block_entity_nbt(*args.position, &nbt);
-
-        args.world
-            .add_block_entity(Arc::new(EndPortalBlockEntity::new(*args.position)));
     }
 }

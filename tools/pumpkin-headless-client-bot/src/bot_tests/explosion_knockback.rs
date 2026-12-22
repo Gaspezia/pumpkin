@@ -1,6 +1,7 @@
-//! Explosion knockback of a player (patch 88). Vanilla `ServerExplosion` sends the impulse in the
-//! `playerKnockback` field of the explosion packet, which the client adds to its own motion; a
-//! velocity packet instead replaces that motion with the server's stale copy.
+//! Explosion knockback of a player (patch 88). Since 26.4 the impulse goes out in an
+//! `AddEntityMotion` packet, which the client adds to its own motion (before, in the
+//! `playerKnockback` field of the explosion packet); a velocity packet instead replaces that
+//! motion with the server's stale copy.
 //! A primed TNT two blocks from a real client's player explodes through `server.tick()`, and the
 //! test reads the packets the client receives.
 
@@ -17,8 +18,8 @@ use pumpkin_data::{
     Block, effect::StatusEffect, entity::EntityType, packet::CURRENT_MC_VERSION, potion::Effect,
 };
 use pumpkin_protocol::{
-    codec::var_int::VarInt,
-    java::client::play::{CEntityVelocity, CExplosion, CSystemChatMessage},
+    codec::{lp_vector_3d::LpVector3d, var_int::VarInt},
+    java::client::play::{CAddEntityMotion, CEntityVelocity, CExplosion, CSystemChatMessage},
     packet::MultiVersionJavaPacket,
     ser::NetworkReadExt,
 };
@@ -52,11 +53,13 @@ impl EventRwHandler<PlayerVelocityEvent> for Canceller {
 /// What one blast sent to the client.
 #[derive(Debug, Default)]
 struct Received {
-    /// The centre and `playerKnockback` of each explosion packet.
-    explosions: Vec<(Vector3<f64>, Option<Vector3<f64>>)>,
+    /// The centre of each explosion packet.
+    explosions: Vec<Vector3<f64>>,
+    /// The impulses added to the motion of the bot's own player.
+    impulses: Vec<Vector3<f64>>,
     /// Velocity packets for the bot's own player.
     own_velocity_packets: usize,
-    /// Whether one of them came before the explosion packet.
+    /// Whether one of them came before the impulse.
     velocity_first: bool,
 }
 
@@ -77,37 +80,32 @@ async fn read_until_marker(bot: &mut HeadlessBot, player: &Player) -> Result<Rec
                 return Ok(received);
             }
         } else if packet.id == CExplosion::to_id(CURRENT_MC_VERSION) {
-            received.explosions.push(read_explosion(&mut bytes)?);
+            received.explosions.push(read_centre(&mut bytes)?);
+        } else if packet.id == CAddEntityMotion::to_id(CURRENT_MC_VERSION) {
+            let error = |_| "explosion_knockback: short motion packet".to_string();
+            if bytes.get_var_int().map_err(error)? == VarInt(player.entity_id()) {
+                let impulse = LpVector3d::read(&mut bytes).map_err(error)?;
+                received.impulses.push(impulse.0);
+            }
         } else if packet.id == CEntityVelocity::to_id(CURRENT_MC_VERSION)
             && bytes
                 .get_var_int()
                 .is_ok_and(|id| id == VarInt(player.entity_id()))
         {
             received.own_velocity_packets += 1;
-            received.velocity_first |= received.explosions.is_empty();
+            received.velocity_first |= received.impulses.is_empty();
         }
     }
 }
 
-/// Centre (3 doubles), radius, block count, then the optional knockback.
-fn read_explosion(bytes: &mut &[u8]) -> Result<(Vector3<f64>, Option<Vector3<f64>>), String> {
+/// The centre: the first 3 doubles of the explosion packet.
+fn read_centre(bytes: &mut &[u8]) -> Result<Vector3<f64>, String> {
     let error = |_| "explosion_knockback: short explosion packet".to_string();
-    let vector = |bytes: &mut &[u8]| {
-        Ok::<_, String>(Vector3::new(
-            bytes.get_f64_be().map_err(error)?,
-            bytes.get_f64_be().map_err(error)?,
-            bytes.get_f64_be().map_err(error)?,
-        ))
-    };
-    let centre = vector(bytes)?;
-    bytes.get_f32_be().map_err(error)?;
-    bytes.get_i32_be().map_err(error)?;
-    let knockback = if bytes.get_bool().map_err(error)? {
-        Some(vector(bytes)?)
-    } else {
-        None
-    };
-    Ok((centre, knockback))
+    Ok(Vector3::new(
+        bytes.get_f64_be().map_err(error)?,
+        bytes.get_f64_be().map_err(error)?,
+        bytes.get_f64_be().map_err(error)?,
+    ))
 }
 
 async fn tick(server: &Arc<Server>, n: usize) {
@@ -187,12 +185,14 @@ async fn scenarios(
         // Paper (`hurtMarked`).
         let received = blast(server, bot, player, None).await?;
         let pushed = |received: &Received| {
-            matches!(received.explosions.as_slice(), [(centre, Some(impulse))]
-                if is_blast_push(*impulse, player, *centre))
+            matches!(
+                (received.explosions.as_slice(), received.impulses.as_slice()),
+                ([centre], [impulse]) if is_blast_push(*impulse, player, *centre)
+            )
         };
         if !pushed(&received) || received.own_velocity_packets != 1 || received.velocity_first {
             return Err(format!(
-                "explosion_knockback[{label}]: hurt by TNT at 2 blocks, expected the explosion packet with a knockback then one velocity packet, got {received:?}"
+                "explosion_knockback[{label}]: hurt by TNT at 2 blocks, expected one explosion packet, one impulse, then one velocity packet, got {received:?}"
             ));
         }
 
@@ -207,14 +207,15 @@ async fn scenarios(
         let received = blast(server, bot, player, Some(last)).await?;
         if !pushed(&received) || received.own_velocity_packets != 0 {
             return Err(format!(
-                "explosion_knockback[{label}]: inside the invulnerability window, expected the explosion packet with a knockback and no velocity packet, got {received:?}"
+                "explosion_knockback[{label}]: inside the invulnerability window, expected one explosion packet, one impulse and no velocity packet, got {received:?}"
             ));
         }
 
         canceller.0.store(true, Ordering::SeqCst);
         let received = blast(server, bot, player, None).await?;
         if received.own_velocity_packets != 0
-            || !matches!(received.explosions.as_slice(), [(_, None)])
+            || received.explosions.len() != 1
+            || !received.impulses.is_empty()
         {
             return Err(format!(
                 "explosion_knockback[{label}]: a cancelled PlayerVelocityEvent still pushed: {received:?}"
