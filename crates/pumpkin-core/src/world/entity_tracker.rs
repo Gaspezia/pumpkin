@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use bytes::BufMut;
 use crossbeam::atomic::AtomicCell;
 use dashmap::DashMap;
+use pumpkin_data::data_component_impl::EquipmentSlot;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_protocol::bedrock::client::CSetActorMotion;
@@ -807,10 +808,25 @@ impl TrackedEntity {
         }
 
         if let Some(living) = self.entity.get_living_entity() {
-            if let Ok(equipment_guard) = living.entity_equipment.try_lock() {
+            // Vanilla `ServerEntity.sendPairingData` sends every slot. A player's main hand is in its
+            // inventory, not in `entity_equipment`.
+            let holder = self.entity.get_player();
+            // Locked before the hand is read: `Player::detect_equipment_updates` takes this lock between its
+            // own read of the hand and its broadcast, so a newer hand cannot be told before this one.
+            let equipment = living.entity_equipment.try_lock();
+            let held_item = holder.and_then(|holder| holder.inventory.try_held_item());
+            if holder.is_some() && (held_item.is_none() || equipment.is_err()) {
+                living.equipment_resync.store(true, Ordering::Release);
+            }
+            let held_item = held_item.filter(|stack| !stack.is_empty());
+            if let Ok(equipment_guard) = equipment {
                 let mut equipment_list = Vec::new();
+                if let Some(stack) = &held_item {
+                    equipment_list.push((EquipmentSlot::MAIN_HAND.discriminant(), stack.clone()));
+                }
                 for (slot, item_stack) in &equipment_guard.equipment {
-                    if !item_stack.is_empty() {
+                    let in_inventory = holder.is_some() && *slot == EquipmentSlot::MAIN_HAND;
+                    if !item_stack.is_empty() && !in_inventory {
                         equipment_list.push((slot.discriminant(), item_stack.clone()));
                     }
                 }
@@ -829,7 +845,6 @@ impl TrackedEntity {
                             }
                         }
                         ClientPlatform::Bedrock(client) => {
-                            use pumpkin_data::data_component_impl::EquipmentSlot;
                             use pumpkin_protocol::bedrock::{
                                 client::{
                                     mob_armor_equipment::CMobArmorEquipment,
@@ -838,9 +853,9 @@ impl TrackedEntity {
                                 network_item::NetworkItemStackDescriptor,
                             };
 
-                            if let Some(main_hand) =
+                            if let Some(main_hand) = held_item.as_ref().or_else(|| {
                                 equipment_guard.equipment.get(&EquipmentSlot::MAIN_HAND)
-                                && !main_hand.is_empty()
+                            }) && !main_hand.is_empty()
                             {
                                 let pkt = CMobEquipment {
                                     target_runtime_id: (self.entity_id as u64).into(),
