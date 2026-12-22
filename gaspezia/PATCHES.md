@@ -72,6 +72,7 @@ Depuis le 2026-12-07 (branche `gaspezia-next`, Gaspezia/Backlogs#293) : base `up
 | 84 | Le piétinement de la terre labouree (`FarmlandBlock::on_landed_upon`) tire `EntityChangeBlockEvent` (nouveau bloc `minecraft:dirt`) avant de la remplacer ; un plugin qui l'annule la garde, la chute reste subie (parite Paper `FarmlandBlock.fallOn`) | branche `fix/pietinement-evenement` | aucune (proposable) | PR Gaspezia/pumpkin (Gaspezia/Backlogs#377) | 2026-12-19 |
 | 85 | Un coup que le bouclier prend en entier ouvre quand meme la fenetre d'invulnerabilite (`hurt_cooldown` 20, `last_damage_taken` 0), comme vanilla `hurtServer` qui n'a pas de retour anticipe | branche `fix/shield-block-invulnerability` | aucune (proposable) | PR Gaspezia/pumpkin (Gaspezia/Backlogs#369) | 2026-12-20 |
 | 86 | En combat `legacy_1_8` seulement, un coup de projectile a 0 degat (boule de neige, oeuf, perle, canne) touche de nouveau un joueur : recul et fenetre d'invulnerabilite, sans perte de vie. Tout autre coup a 0 reste refuse, comme Paper et l'amont | branche `fix/projectiles-explosions` | non (filtre present en amont) | Gaspezia/Backlogs#390 | 2026-12-21 |
+| 87 | Tous les projectiles traversent une entite qui porte le tag `gaspezia.no_projectile` (vendeurs BedWars) | branche `fix/projectiles-explosions` | aucune (propre au fork) | Gaspezia/Backlogs#240 | 2026-12-21 |
 | 37 | Combat PvP 1.8, lot 3 (L7, canne a peche) : lancer 1,5, gravite 0,04 puis trainee 0,92/0,5, accroche par un coup a 0 degat (recul et invulnerabilite), jamais de traction d'un joueur, flotteur retire si la canne n'est plus tenue | branche `gaspezia-patch/pvp18-rod` | aucune (propre au fork) | PR Gaspezia/pumpkin #39 | 2026-11-21 |
 | 36 | Combat PvP 1.8, lot 3 (L6, projectiles) : depart a l'oeil avec decalage lateral 0,16, imprecision gaussienne 0,0075, ordre deplacement-trainee-gravite des objets lances, fleche dans l'eau, marge de collision 0,3, tireur touchable apres 5 ticks, Frappe sans resistance, potion jetable | branche `gaspezia-patch/pvp18-projectiles` | aucune (propre au fork) | PR Gaspezia/pumpkin #38 | 2026-11-21 |
 | 18 | `hide-player` masque reellement le joueur cote client (destruction de l'entite, plus de spawn tant qu'il est cache, retrait de la tab list) ; `show-player` restaure | branche `gaspezia-patch/hide-player` | aucune (proposable) | PR Gaspezia/pumpkin (lot 3 du 2026-11-20) | 2026-11-20 |
@@ -734,6 +735,12 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - Cause : `Player::damage_with_context` retourne `false` sur `amount == 0.0` (amont `87f8822ac`, Pumpkin-MC#4604), meme en `legacy_1_8` : plus de recul ni d'accroche pour la boule de neige, l'oeuf, la perle et la canne 1.8 (patch 37).
 - Correctif : le filtre laisse passer un degat a 0 si le combat est en `legacy_1_8` ET si le type de degat est un projectile (`minecraft:is_projectile`). Tout le reste reste refuse, comme Paper 26.2 `LivingEntity.hurtServer` sur un `ServerPlayer` (mesure). En paisible, un degat qui suit la difficulte retourne `false`.
 - Test : GameTests `zero_damage_projectiles_push_a_player` (moderne : pas de recul ; 1.8 : recul ; splash de degats arrondi a 0 : rien dans les deux modes), `legacy_rod_hooks_a_player`, `refused_hits_on_a_player`, `zero_damage_hits.rs`.
+
+### Patch 87 : les projectiles traversent une entite taguee `gaspezia.no_projectile`
+
+- Cause : aucun moyen pour un plugin de rendre une entite intraversable par les projectiles (`projectile-hit` n'est emis que par la fleche et le trident, et son `cancelled` est ignore).
+- Correctif : `EntityBase::can_be_hit_by_projectile` ecarte une entite taguee (`NO_PROJECTILE_TAG`) ; meme garde sur les objets que la canne peut accrocher. Pose par le plugin avec `add-scoreboard-tag`, WIT inchange. Sans le tag, rien ne change. Les effets de zone (explosion, potion jetable) touchent toujours l'entite.
+- Test : GameTest `projectiles_ignore_tagged_entity` (fleche, trident, boule de neige, oeuf, perle, boules de feu, canne ; avec et sans tag), `projectile_tags.rs`. Rouge sans le correctif.
 
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 

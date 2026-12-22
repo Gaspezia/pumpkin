@@ -131,6 +131,9 @@ const LEASH_RESTORE_TIMEOUT: i32 = 100;
 /// The maximum number of scoreboard tags an entity can carry, matching Vanilla.
 pub const MAX_SCOREBOARD_TAGS: usize = 1024;
 
+/// Scoreboard tag of an entity every projectile goes through (Gaspezia: `BedWars` sellers).
+pub const NO_PROJECTILE_TAG: &str = "gaspezia.no_projectile";
+
 const MAX_LOADED_MOTION: f64 = 10.0;
 const MAX_HORIZONTAL_POSITION: f64 = 3.000_051_2E7;
 const MAX_VERTICAL_POSITION: f64 = 2.0E7;
@@ -700,7 +703,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
     }
 
     fn can_be_hit_by_projectile(&self) -> bool {
-        self.get_entity().is_alive() && self.can_hit()
+        self.get_entity().is_alive() && self.can_hit() && !self.get_entity().ignores_projectiles()
     }
 
     /// What a projectile hitting this entity does instead of hitting it.
@@ -2213,6 +2216,15 @@ impl Entity {
         if (old_age < 0) != (age < 0) {
             self.refresh_dimensions();
         }
+    }
+
+    /// Whether a plugin tagged this entity [`NO_PROJECTILE_TAG`].
+    #[must_use]
+    pub fn ignores_projectiles(&self) -> bool {
+        self.scoreboard_tags
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(NO_PROJECTILE_TAG)
     }
 
     /// Adds a scoreboard tag to this entity.

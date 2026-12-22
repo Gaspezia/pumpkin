@@ -249,7 +249,8 @@ impl FishingBobberEntity {
                         .owner
                         .can_hit_projectile(&world, entity, other.get_entity()))
                     || (other.get_entity().is_alive()
-                        && other.get_entity().entity_type == &EntityType::ITEM)
+                        && other.get_entity().entity_type == &EntityType::ITEM
+                        && !other.get_entity().ignores_projectiles())
             },
             ClipBlock::Collider,
         );
