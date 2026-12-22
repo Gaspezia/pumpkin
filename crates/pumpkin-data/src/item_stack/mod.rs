@@ -1066,8 +1066,8 @@ mod tests {
     use super::*;
     use crate::data_component::DataComponent;
     use crate::data_component_impl::{
-        CustomDataImpl, CustomNameImpl, DataComponentImpl, EnchantmentsImpl, ItemNameImpl,
-        LoreImpl, MapDecorationsImpl, UnbreakableImpl,
+        ContainerImpl, CustomDataImpl, CustomNameImpl, DataComponentImpl, EnchantmentsImpl,
+        ItemNameImpl, LoreImpl, MapDecorationsImpl, UnbreakableImpl,
     };
     use pumpkin_nbt::Nbt;
     use pumpkin_nbt::deserializer::NbtReadHelperJava;
@@ -1085,6 +1085,22 @@ mod tests {
             nbt.put("count", count);
         }
         nbt
+    }
+
+    /// Vanilla `ItemContainerContents.equals`: same slots, same stacks.
+    #[test]
+    fn filled_container_equals_its_copy() {
+        let shulker = |slot, count| {
+            let mut stack = ItemStack::new(1, &Item::SHULKER_BOX);
+            stack.set_data_component(ContainerImpl {
+                items: vec![(slot, ItemStack::new(count, &Item::STONE))],
+            });
+            stack
+        };
+        assert!(shulker(3, 2).are_equal(&shulker(3, 2).clone()));
+        assert!(!shulker(3, 2).are_equal(&shulker(4, 2)));
+        assert!(!shulker(3, 2).are_equal(&shulker(3, 1)));
+        assert!(!shulker(3, 2).are_equal(&ItemStack::new(1, &Item::SHULKER_BOX)));
     }
 
     /// Vanilla `ItemStack.CODEC`: `/summon item ~ ~ ~ {Item:{id:"stone"}}` is one stone.

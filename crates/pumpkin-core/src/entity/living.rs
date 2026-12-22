@@ -162,6 +162,13 @@ pub struct LivingEntity {
     /// Modifier ids applied from the current item in each equipment slot.
     /// Used to remove them on unequip without the previous stack.
     equipment_attribute_modifier_ids: std::sync::Mutex<FxHashMap<EquipmentSlot, Vec<(u8, String)>>>,
+    /// What the trackers were last told about a player's equipment, vanilla's `lastEquipmentItems`
+    /// (see [`Self::equipment_to_announce`]). Stays empty for the other entities.
+    /// Lock order: an inventory lock may be held when taking this one, never the opposite.
+    announced_equipment: std::sync::Mutex<Vec<(EquipmentSlot, ItemStack)>>,
+    /// Set when a pairing could not read a player's equipment (inventory being written): its next tick
+    /// sends every slot again.
+    pub(crate) equipment_resync: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -541,6 +548,8 @@ impl LivingEntity {
             auto_spin_attack_dmg: AtomicCell::new(0.0),
             auto_spin_attack_item_stack: std::sync::Mutex::new(None),
             equipment_attribute_modifier_ids: std::sync::Mutex::new(FxHashMap::default()),
+            announced_equipment: std::sync::Mutex::new(Vec::new()),
+            equipment_resync: AtomicBool::new(false),
         }
     }
 
@@ -672,9 +681,45 @@ impl LivingEntity {
         }
     }
 
+    /// The stack to broadcast for `slot` when it is not what the trackers were last told, `None` otherwise.
+    /// Vanilla `LivingEntity.equipmentHasChanged` (`ItemStack.matches`: item, count and components).
+    pub(crate) fn equipment_to_announce(
+        &self,
+        slot: &EquipmentSlot,
+        stack: &ItemStack,
+    ) -> Option<(EquipmentSlot, ItemStack)> {
+        let announced = self
+            .announced_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let last = announced
+            .iter()
+            .find(|(known, _)| known == slot)
+            .map_or(ItemStack::EMPTY, |(_, last)| last);
+        let same = (last.is_empty() && stack.is_empty()) || last.are_equal(stack);
+        (!same).then(|| (slot.clone(), stack.clone()))
+    }
+
+    fn record_announced_equipment(&self, equipment: &[(EquipmentSlot, ItemStack)]) {
+        let mut announced = self
+            .announced_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (slot, stack) in equipment {
+            if let Some((_, last)) = announced.iter_mut().find(|(known, _)| known == slot) {
+                *last = stack.clone();
+            } else {
+                announced.push((slot.clone(), stack.clone()));
+            }
+        }
+    }
+
     pub fn send_equipment_changes(&self, equipment: &[(EquipmentSlot, ItemStack)]) {
         if equipment.is_empty() {
             return;
+        }
+        if self.entity.entity_type == &EntityType::PLAYER {
+            self.record_announced_equipment(equipment);
         }
         self.apply_and_send_equipment_attribute_modifiers(equipment);
 

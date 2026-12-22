@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:function",
+  "environment": "minecraft:default",
+  "structure": "minecraft:empty",
+  "function": "pumpkin:zero_damage_projectiles_push_a_player",
+  "max_ticks": 60,
+  "setup_ticks": 0
+}

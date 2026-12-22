@@ -19,7 +19,7 @@ use pumpkin_util::Hand;
 use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, TryLockError};
 
 use tracing::warn;
 
@@ -104,6 +104,16 @@ impl PlayerInventory {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         inv[self.get_selected_slot() as usize].clone()
+    }
+
+    /// [`Self::held_item`] without waiting: `None` while the inventory is being written.
+    pub fn try_held_item(&self) -> Option<ItemStack> {
+        let inv = match self.main_inventory.try_read() {
+            Ok(inv) => inv,
+            Err(TryLockError::Poisoned(err)) => err.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        Some(inv[self.get_selected_slot() as usize].clone())
     }
 
     /// Sets the item in the currently selected hotbar slot.
