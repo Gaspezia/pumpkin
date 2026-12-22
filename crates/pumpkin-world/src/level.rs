@@ -252,8 +252,6 @@ impl Level {
             }
         }
 
-        let dim_min_y = dimension.min_y;
-        let dim_height = dimension.height;
         let seed = Seed(seed as u64);
         let world_gen: Arc<WorldGenerator> = Arc::from(get_world_gen_with_all_settings(
             seed,
@@ -324,7 +322,7 @@ impl Level {
             world_gen: ArcSwap::new(world_gen),
             level_folder,
             lighting_config: level_config.lighting,
-            light_engine: DynamicLightEngine::new(dim_min_y, dim_min_y + dim_height),
+            light_engine: DynamicLightEngine::new(),
             light_changed: std::sync::Mutex::default(),
             chunk_saver,
             entity_saver,
@@ -484,6 +482,12 @@ impl Level {
 
         self.write_entity_chunks(chunks_to_write).await;
 
+        self.flush_all_regions().await;
+    }
+
+    /// Syncs block and entity region files and closes those with no pending I/O.
+    pub async fn flush_all_regions(&self) {
+        let world_id = self.level_folder.root_folder.display();
         info!("Flushing chunk data to disk for {}...", world_id);
         self.chunk_saver.flush_all().await;
         info!("Flushing entity data to disk for {}...", world_id);

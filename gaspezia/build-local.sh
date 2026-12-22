@@ -8,7 +8,7 @@ REGISTRY=nexus.gaspezia.lan/docker-private-mc
 SHA=$(git rev-parse HEAD)
 IMG=$REGISTRY/pumpkin
 
-cargo build --release -p pumpkin --features plugin-v0_2
+cargo build --release -p pumpkin
 
 ctx=$(mktemp -d); trap 'rm -rf "$ctx"' EXIT
 cp target/release/pumpkin gaspezia/Dockerfile "$ctx"/

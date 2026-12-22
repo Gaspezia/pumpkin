@@ -191,6 +191,19 @@ mod tests {
         );
     }
 
+    /// Puts a chunk's light back in the state a freshly generated chunk starts from (all 0),
+    /// as the relight branch of `process_loaded_chunk` does.
+    fn reset_light_for_relight(proto: &mut crate::ProtoChunk) {
+        use crate::chunk::format::LightContainer;
+        let section_count = proto.light.sky_light.len();
+        proto.light.sky_light = (0..section_count)
+            .map(|_| LightContainer::new_empty(0))
+            .collect();
+        proto.light.block_light = (0..section_count)
+            .map(|_| LightContainer::new_empty(0))
+            .collect();
+    }
+
     /// Builds a 3x3 `Cache` of loaded-looking chunks (light reset exactly as the relight branch of
     /// `process_loaded_chunk` does), runs the Lighting stage and returns the centre chunk.
     fn relight_3x3(fill: impl Fn(i32, i32, &mut crate::ProtoChunk)) -> crate::ProtoChunk {
@@ -215,7 +228,6 @@ mod tests {
         is_loaded: impl Fn(i32, i32) -> bool,
     ) -> crate::chunk_system::Cache {
         use crate::chunk_system::Cache;
-        use crate::chunk_system::worker_logic::reset_light_for_relight;
         use pumpkin_config::lighting::LightingEngineConfig;
 
         let world_gen = get_world_gen(

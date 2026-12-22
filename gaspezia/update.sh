@@ -25,5 +25,5 @@ merge() {
 merge upstream/master
 
 echo "Integre: $(git rev-list --count "${before}..HEAD") commits. Build..."
-cargo build --release -p pumpkin --features plugin-v0_2
+cargo build --release -p pumpkin
 echo "OK en $(( $(date +%s) - start )) s. HEAD=$(git rev-parse HEAD). Ajouter une ligne au journal de gaspezia/PATCHES.md, puis pousser a la main."
