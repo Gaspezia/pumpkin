@@ -20,7 +20,7 @@ use pumpkin_util::math::{
 use pumpkin_world::chunk::ChunkData;
 use pumpkin_world::world::BlockAccessor;
 use rand::seq::SliceRandom;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
     block::{
@@ -28,11 +28,17 @@ use crate::{
         blocks::fire::{fire::FireBlock, soul_fire::SoulFireBlock},
         collect_loot,
     },
-    entity::{Entity, EntityBase, item::ItemEntity, projectile::is_redirectable, tnt::TNTEntity},
+    entity::{
+        Entity, EntityBase, item::ItemEntity, player::Player, projectile::is_redirectable,
+        tnt::TNTEntity,
+    },
     world::loot::LootContextParameters,
 };
 
 use super::{BlockFlags, World};
+
+/// The push of each player hit, by entity id, for the `playerKnockback` of its explosion packet.
+pub type PlayerImpulses = FxHashMap<i32, Vector3<f64>>;
 
 /// Defines the type of explosion interaction with the world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -710,7 +716,12 @@ impl<'a> Explosion<'a> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn damage_entities(&self, world: &Arc<World>, blocks: &ExplosionChunks<'_>) {
+    fn damage_entities(
+        &self,
+        world: &Arc<World>,
+        blocks: &ExplosionChunks<'_>,
+        impulses: &mut PlayerImpulses,
+    ) {
         // Explosion is too small
         if self.power < 1.0e-5 {
             return;
@@ -775,6 +786,11 @@ impl<'a> Explosion<'a> {
             };
 
             let legacy = world.combat_mode().is_legacy();
+            // The explosion packet carries this player's push. A hit that marks the player hurt
+            // also sends the absolute velocity at the end of the tick, like Paper (`hurtMarked`).
+            let by_packet = entity_base
+                .get_player()
+                .filter(|player| self.sends_impulse_to(player));
             // No exposure still deals the formula's flat 1 damage, like vanilla (and 1.8).
             let damage_refused = if should_damage
                 && self
@@ -825,11 +841,11 @@ impl<'a> Explosion<'a> {
             };
             let direction = (dir_pos - self.pos).normalize();
             if legacy {
-                Self::push_entity_legacy(
-                    entity_base.as_ref(),
-                    direction,
-                    (1.0 - distance) * exposure,
-                );
+                if let Some(push) =
+                    Self::legacy_push(entity_base.as_ref(), direction, (1.0 - distance) * exposure)
+                {
+                    Self::push(entity, by_packet, push, impulses);
+                }
                 self.on_explosion_hit(entity_base.as_ref());
                 continue;
             }
@@ -855,9 +871,7 @@ impl<'a> Explosion<'a> {
                     Some(knockback)
                 };
                 if let Some(knockback) = knockback {
-                    // TODO vanilla sends a player's knockback in `ClientboundExplodePacket`, added to the client's
-                    // motion. Setting the motion here starts from the server's stale copy of a player's velocity.
-                    entity.add_velocity(knockback);
+                    Self::push(entity, by_packet, knockback, impulses);
                 }
             }
 
@@ -868,14 +882,18 @@ impl<'a> Explosion<'a> {
     /// 1.8 push: `direction * d10` (reduced by Blast Protection for the server-side motion of a
     /// living entity, not for the packet a player gets), no knockback resistance, none for a
     /// creative player.
-    fn push_entity_legacy(entity_base: &dyn EntityBase, direction: Vector3<f64>, d10: f64) {
+    fn legacy_push(
+        entity_base: &dyn EntityBase,
+        direction: Vector3<f64>,
+        d10: f64,
+    ) -> Option<Vector3<f64>> {
         if !direction.x.is_finite() || !d10.is_finite() {
-            return;
+            return None;
         }
         let entity = entity_base.get_entity();
         let player = entity_base.get_player();
         if player.is_some_and(crate::entity::player::Player::is_creative) {
-            return;
+            return None;
         }
         let d11 = if player.is_some() {
             d10
@@ -888,13 +906,51 @@ impl<'a> Explosion<'a> {
             })
         };
         let push = direction * d11;
-        let push = if entity_base.get_living_entity().is_some() {
+        if entity_base.get_living_entity().is_some() {
             entity.fire_knockback_events(d11, push, None)
         } else {
             Some(push)
-        };
-        if let Some(push) = push {
+        }
+    }
+
+    /// Whether `player` gets its push in the `playerKnockback` of this explosion's packet: a
+    /// Java client close enough to be sent it.
+    fn sends_impulse_to(&self, player: &Player) -> bool {
+        player.client.java().is_some() && self.is_in_packet_range(player.position())
+    }
+
+    /// Vanilla `ServerExplosion.EXPLOSION_PACKET` range.
+    pub(super) fn is_in_packet_range(&self, position: Vector3<f64>) -> bool {
+        position.squared_distance_to_vec(&self.pos) <= 4096.0
+    }
+
+    /// Vanilla `Entity.push` and `hitPlayers`: the server adds the push to its own motion; a
+    /// Java player gets it in the explosion packet, for the client to add to its motion. Any
+    /// other entity gets the velocity sent at once.
+    fn push(
+        entity: &Entity,
+        by_packet: Option<&Player>,
+        push: Vector3<f64>,
+        impulses: &mut PlayerImpulses,
+    ) {
+        let Some(player) = by_packet else {
             entity.add_velocity(push);
+            return;
+        };
+        // Plugins keep `PlayerVelocityEvent`: cancelled, no push; changed, the plugin's
+        // velocity replaces the impulse.
+        let requested = entity.velocity.load() + push;
+        match player.fire_velocity_event(requested) {
+            Some(velocity) if velocity == requested => {
+                entity.push_by(push);
+                impulses.insert(entity.entity_id, push);
+            }
+            Some(velocity) => {
+                entity.velocity.store(velocity);
+                entity.send_velocity_to_watchers();
+                player.send_own_velocity(velocity);
+            }
+            None => {}
         }
     }
 
@@ -925,11 +981,16 @@ impl<'a> Explosion<'a> {
         blocks: &(impl BlockAccessor + ?Sized),
         legacy: bool,
     ) -> f32 {
+        // The ray walk starts 1e-7 behind its origin, so a sample on the top face of the floor
+        // an entity stands on starts inside the floor and is blocked: the whole feet row is lost
+        // (a fifth of the exposure). Lift the samples a hair. Modern combat lifts the centre with
+        // them: a blast standing on the floor would otherwise end every ray on its face. 1.8
+        // keeps its centre.
+        const LIFT: f64 = 1.0e-6;
+
         let bbox = entity.bounding_box.load();
-        // The modern ray walk starts 1e-7 behind its origin, so a sample on the top face of the
-        // floor an entity stands on starts inside the floor and is blocked: the whole feet row
-        // is lost (a fifth of the exposure). 1.8 has no such step, so lift the samples a hair.
-        let lift = if legacy { 1.0e-6 } else { 0.0 };
+        let centre_lift = if legacy { 0.0 } else { LIFT };
+        let centre = explosion_pos.add_raw(0.0, centre_lift, 0.0);
 
         let step_x = 1.0 / ((bbox.max.x - bbox.min.x) * 2.0 + 1.0);
         let step_y = 1.0 / ((bbox.max.y - bbox.min.y) * 2.0 + 1.0);
@@ -955,13 +1016,13 @@ impl<'a> Explosion<'a> {
                     let o = bbox.min.y + (bbox.max.y - bbox.min.y) * l;
                     let p = bbox.min.z + (bbox.max.z - bbox.min.z) * m;
 
-                    let vec3d = Vector3::new(n + offset_x, o + lift, p + offset_z);
+                    let vec3d = Vector3::new(n + offset_x, o + LIFT, p + offset_z);
 
                     if pumpkin_world::clip::clip(
                         blocks,
                         &pumpkin_world::clip::ClipContext::new(
                             vec3d,
-                            *explosion_pos,
+                            centre,
                             pumpkin_world::clip::ClipBlock::Collider,
                             pumpkin_world::clip::ClipFluid::None,
                         ),
@@ -988,7 +1049,8 @@ impl<'a> Explosion<'a> {
 
     /// Vanilla `ServerExplosion.explode`: returns the count of affected positions, also for `Keep`.
     pub fn explode(&self, world: &Arc<World>) -> u32 {
-        self.explode_inner(world).unwrap_or(0)
+        self.explode_inner(world, &mut PlayerImpulses::default())
+            .unwrap_or(0)
     }
 
     fn fire_entity_explode_event(
@@ -1063,7 +1125,12 @@ impl<'a> Explosion<'a> {
     }
 
     /// Runs the explosion, returning `None` if cancelled by a plugin explosion event.
-    pub(crate) fn explode_inner(&self, world: &Arc<World>) -> Option<u32> {
+    /// `impulses` receives the knockback of each player, for the explosion packet (patch 88).
+    pub(crate) fn explode_inner(
+        &self,
+        world: &Arc<World>,
+        impulses: &mut PlayerImpulses,
+    ) -> Option<u32> {
         // Vanilla collects the positions before `hurtEntities`: a crystal set off by the damage
         // must not change which blocks this explosion breaks. `Keep` counts them too, for the packet.
         // Covers the rays (at most 1.74 × power long) and the entity search box (2 × power + 1).
@@ -1079,7 +1146,7 @@ impl<'a> Explosion<'a> {
             pumpkin_data::game_event::GameEvent::Explode.name(),
             self.pos,
         );
-        self.damage_entities(world, &chunks);
+        self.damage_entities(world, &chunks, impulses);
         drop(chunks);
 
         let count = match self.block_interaction {

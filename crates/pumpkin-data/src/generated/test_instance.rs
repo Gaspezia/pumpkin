@@ -234,6 +234,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:end_portal_frame_and_respawn_anchor_comparators" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/end_portal_frame_and_respawn_anchor_comparators.json"
         )),
+        "pumpkin:explosion_exposure_matches_paper" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/explosion_exposure_matches_paper.json"
+        )),
         "pumpkin:fall_damage_beside_cushioning_blocks" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/fall_damage_beside_cushioning_blocks.json"
         )),
@@ -354,6 +357,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:leashed_bucket_pickup_respects_unleash" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/leashed_bucket_pickup_respects_unleash.json"
         )),
+        "pumpkin:legacy_rod_hooks_a_player" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/legacy_rod_hooks_a_player.json"
+        )),
         "pumpkin:lever_breaks_when_support_removed" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/lever_breaks_when_support_removed.json"
         )),
@@ -459,6 +465,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:pressure_plate_entity_activation" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/pressure_plate_entity_activation.json"
         )),
+        "pumpkin:projectiles_ignore_tagged_entity" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/projectiles_ignore_tagged_entity.json"
+        )),
         "pumpkin:rail_breaks_when_supporting_block_removed" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/rail_breaks_when_supporting_block_removed.json"
         )),
@@ -560,6 +569,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         )),
         "pumpkin:referenced_environment" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/referenced_environment.json"
+        )),
+        "pumpkin:refused_hits_on_a_player" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/refused_hits_on_a_player.json"
         )),
         "pumpkin:scaffolding_distance_and_collapse" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/scaffolding_distance_and_collapse.json"
@@ -753,6 +765,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:world_block_use_and_break" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/world_block_use_and_break.json"
         )),
+        "pumpkin:zero_damage_projectiles_push_a_player" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/zero_damage_projectiles_push_a_player.json"
+        )),
         "pumpkin:zombie_pathfinds_to_villager" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/zombie_pathfinds_to_villager.json"
         )),
@@ -839,6 +854,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:dropper_drops_bucket_as_item_entity",
         "pumpkin:dropper_transfers_into_hopper_and_barrel",
         "pumpkin:end_portal_frame_and_respawn_anchor_comparators",
+        "pumpkin:explosion_exposure_matches_paper",
         "pumpkin:fall_damage_beside_cushioning_blocks",
         "pumpkin:fall_damage_cushioning_blocks",
         "pumpkin:falling_concrete_powder_and_anvil_land",
@@ -879,6 +895,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:lava_source_turned_to_obsidian_by_water",
         "pumpkin:leashed_bucket_pickup_cancelled_unleash",
         "pumpkin:leashed_bucket_pickup_respects_unleash",
+        "pumpkin:legacy_rod_hooks_a_player",
         "pumpkin:lever_breaks_when_support_removed",
         "pumpkin:lever_strong_powers_supporting_block",
         "pumpkin:lever_toggles_power",
@@ -914,6 +931,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:powered_rail_propagation",
         "pumpkin:pressure_plate_and_redstone_wire_break_without_support",
         "pumpkin:pressure_plate_entity_activation",
+        "pumpkin:projectiles_ignore_tagged_entity",
         "pumpkin:rail_breaks_when_supporting_block_removed",
         "pumpkin:redstone_and_gate_three_torches",
         "pumpkin:redstone_comparator_modes",
@@ -948,6 +966,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:redstone_wire_strong_power_through_stone",
         "pumpkin:redstone_wire_t_junction",
         "pumpkin:referenced_environment",
+        "pumpkin:refused_hits_on_a_player",
         "pumpkin:scaffolding_distance_and_collapse",
         "pumpkin:shearing_tool_loot_and_item_events",
         "pumpkin:shield_block_opens_invulnerability_window",
@@ -1012,6 +1031,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:wither_pattern_spawns",
         "pumpkin:wooden_pressure_plate_activates_on_item_and_clears",
         "pumpkin:world_block_use_and_break",
+        "pumpkin:zero_damage_projectiles_push_a_player",
         "pumpkin:zombie_pathfinds_to_villager",
     ]
 }

@@ -2069,6 +2069,51 @@ impl Player {
         }
     }
 
+    /// Vanilla `LivingEntity.detectEquipmentUpdates`: whatever changed in the hands or the armor since the last
+    /// broadcast is told to the trackers. Covers every path that writes in the inventory without broadcasting
+    /// (pickup in the held slot, last item thrown or eaten, commands).
+    fn detect_equipment_updates(&self) {
+        let resync = self
+            .living_entity
+            .equipment_resync
+            .swap(false, Ordering::AcqRel);
+        let to_announce = |slot: &EquipmentSlot, stack: &ItemStack| {
+            if resync {
+                Some((slot.clone(), stack.clone()))
+            } else {
+                self.living_entity.equipment_to_announce(slot, stack)
+            }
+        };
+        let hand = {
+            let main = self
+                .inventory
+                .main_inventory
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let held = &main[self.inventory.get_selected_slot() as usize];
+            to_announce(&EquipmentSlot::MAIN_HAND, held)
+        };
+        let mut changes: Vec<_> = hand.into_iter().collect();
+        {
+            let worn = self
+                .inventory
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for slot in [
+                EquipmentSlot::OFF_HAND,
+                EquipmentSlot::FEET,
+                EquipmentSlot::LEGS,
+                EquipmentSlot::CHEST,
+                EquipmentSlot::HEAD,
+            ] {
+                let stack = worn.equipment.get(&slot).unwrap_or(ItemStack::EMPTY);
+                changes.extend(to_announce(&slot, stack));
+            }
+        }
+        self.living_entity.send_equipment_changes(&changes);
+    }
+
     pub fn sync_hand_slot(&self, slot_index: usize, stack: ItemStack) {
         self.try_send_slot_set_packet(&CSetPlayerInventory::new(
             (slot_index as i32).into(),
@@ -3766,6 +3811,7 @@ impl Player {
         }
 
         self.living_entity.tick(self, server);
+        self.detect_equipment_updates();
 
         self.breath_manager.tick(self);
 
@@ -5888,13 +5934,19 @@ impl Player {
         let mut amount = amount;
         if scales_with_difficulty {
             amount = match self.world().level_info.load().difficulty {
-                Difficulty::Peaceful => 0.0,
+                // `CraftBukkit` refuses the hit outright.
+                Difficulty::Peaceful => return false,
                 Difficulty::Easy => (amount / 2.0 + 1.0).min(amount),
                 Difficulty::Normal => amount,
                 Difficulty::Hard => amount * 3.0 / 2.0,
             };
         }
-        if amount == 0.0 {
+        // A 0 damage hit is refused, like Paper. 1.8 combat lets a projectile's through
+        // (snowball, egg, rod): knockback, no health lost.
+        if amount == 0.0
+            && !(self.world().combat_mode().is_legacy()
+                && damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_PROJECTILE))
+        {
             return false;
         }
         self.living_entity

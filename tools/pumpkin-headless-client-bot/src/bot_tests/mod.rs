@@ -1,6 +1,8 @@
 mod arena_recette;
 mod attack_event;
 mod embedded_stop;
+mod explosion_knockback;
+mod held_item_broadcast;
 mod hunger_events;
 mod login_and_movement;
 mod peaceful_despawn;
@@ -74,6 +76,10 @@ pub async fn run_bot_tests(
         attack_event::run_attack_event_test(server, addr, summary_lines).await?;
     }
 
+    if selected("explosion_knockback") {
+        explosion_knockback::run_explosion_knockback_test(server, addr, summary_lines).await?;
+    }
+
     if selected("hunger_events") {
         hunger_events::run_hunger_events_test(server, addr, summary_lines).await?;
     }
@@ -92,6 +98,10 @@ pub async fn run_bot_tests(
 
     if selected("pose_ack") {
         pose_ack::run_pose_ack_test(server, addr, summary_lines).await?;
+    }
+
+    if selected("held_item_broadcast") {
+        held_item_broadcast::run_held_item_broadcast_test(server, addr, summary_lines).await?;
     }
 
     if selected("embedded_stop") {

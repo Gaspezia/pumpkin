@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:function",
+  "environment": "minecraft:default",
+  "structure": "minecraft:empty",
+  "function": "pumpkin:projectiles_ignore_tagged_entity",
+  "max_ticks": 60,
+  "setup_ticks": 0
+}
