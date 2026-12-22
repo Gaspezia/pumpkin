@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use pumpkin_core::{
@@ -107,8 +107,10 @@ fn holds_tickets(player: &Arc<Player>) -> bool {
 }
 
 /// Waits (server ticking) until the bot received the column at `chunk`.
+/// Real time, not ticks: a far zone has to be generated, which takes seconds in a debug build under load.
 async fn wait_for(server: &Arc<Server>, received: &Received, chunk: (i32, i32)) -> bool {
-    for _ in 0..300 {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
         if got(received).contains(&chunk) {
             return true;
         }
@@ -213,7 +215,10 @@ async fn scenario(
     let chunk_c = player.get_entity().chunk_pos.load();
     if !wait_for(server, received, (chunk_c.x, chunk_c.y)).await {
         return Err(format!(
-            "spectator_chunks: spectator -> survival in place at {chunk_c:?} received no chunk"
+            "spectator_chunks: spectator -> survival in place at {chunk_c:?} received no chunk \
+             (tickets held: {}, columns received since the join: {})",
+            holds_tickets(player),
+            got(received).len()
         ));
     }
     summary_lines.push("[PASS] bot:spectator_to_survival_in_place_gets_chunks".to_string());
