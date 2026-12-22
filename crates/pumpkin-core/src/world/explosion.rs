@@ -1203,6 +1203,7 @@ impl<'a> Explosion<'a> {
 
     /// Runs the explosion, returning `None` if cancelled by a plugin explosion event.
     /// `impulses` receives the knockback of each player, for the explosion packet (patch 88).
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn explode_inner(
         &self,
         world: &Arc<World>,

@@ -44,7 +44,7 @@ impl JavaClient {
                 pumpkin_data::translation::java::BUILD_SPAWN_PROTECTION,
                 [TextComponent::text(player.gameprofile.name.clone())],
             ));
-            player.sync_block_state(&world, position);
+            resend_use_item_on(player, &world, position, face);
             return Ok(());
         }
 

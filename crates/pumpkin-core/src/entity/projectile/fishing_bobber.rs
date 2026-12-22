@@ -179,6 +179,7 @@ impl FishingBobberEntity {
         dmg
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn process_tick(&self, caller: &dyn EntityBase, server: &Server) {
         let entity = self.get_entity();
         let world = entity.world.load();
