@@ -4870,18 +4870,19 @@ impl World {
             blocks.retain(|pos| kept.contains(pos));
         }
 
-        let block_count = explosion.explode(self, blocks);
+        let mut impulses = explosion::PlayerImpulses::default();
+        let block_count = explosion.explode(self, blocks, &mut impulses);
         let particle = explosion.particle();
         let sound = IdOr::<SoundEvent>::Id(explosion.sound() as u16);
         for player in self.players.load().iter() {
-            if player.position().squared_distance_to_vec(&position) > 4096.0 {
+            if !explosion.is_in_packet_range(player.position()) {
                 continue;
             }
             player.try_send_client_packet(&CExplosion::new(
                 position,
                 power,
                 block_count as i32,
-                None,
+                impulses.get(&player.entity_id()).copied(),
                 VarInt(particle as i32),
                 sound.clone(),
             ));

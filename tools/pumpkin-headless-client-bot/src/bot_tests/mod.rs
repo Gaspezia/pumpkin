@@ -1,6 +1,7 @@
 mod arena_recette;
 mod attack_event;
 mod embedded_stop;
+mod explosion_knockback;
 mod hunger_events;
 mod login_and_movement;
 mod peaceful_despawn;
@@ -72,6 +73,10 @@ pub async fn run_bot_tests(
 
     if selected("attack_event") {
         attack_event::run_attack_event_test(server, addr, summary_lines).await?;
+    }
+
+    if selected("explosion_knockback") {
+        explosion_knockback::run_explosion_knockback_test(server, addr, summary_lines).await?;
     }
 
     if selected("hunger_events") {
