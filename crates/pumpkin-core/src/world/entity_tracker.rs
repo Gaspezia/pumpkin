@@ -23,8 +23,8 @@ use pumpkin_protocol::codec::var_long::VarLong;
 use pumpkin_protocol::codec::var_ulong::VarULong;
 use pumpkin_protocol::java::client::play::{
     CEntityPositionSync, CEntityVelocity, CHeadRot, CMoveMinecartAlongTrack, CRemoveEntities,
-    CSetEntityMetadata, CSetEquipment, CSetPassengers, CUpdateEntityPos, CUpdateEntityPosRot,
-    CUpdateEntityRot, Metadata, MinecartStep,
+    CSetEntityMetadata, CSetEquipment, CSetPassengers, CUpdateAttributes, CUpdateEntityPos,
+    CUpdateEntityPosRot, CUpdateEntityRot, Metadata, MinecartStep,
 };
 use pumpkin_protocol::{BClientPacket, ClientPacket};
 use pumpkin_util::GameMode;
@@ -36,6 +36,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use uuid::Uuid;
 
+use crate::entity::attributes::syncable_properties;
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase};
 use crate::net::ClientPlatform;
@@ -808,6 +809,17 @@ impl TrackedEntity {
         }
 
         if let Some(living) = self.entity.get_living_entity() {
+            // Vanilla `ServerEntity.sendPairingData`: after the metadata, before the equipment.
+            if let ClientPlatform::Java(client) = player.client.as_ref() {
+                let properties = syncable_properties(living);
+                if !properties.is_empty() {
+                    let packet = CUpdateAttributes::new(self.entity_id.into(), properties);
+                    if let Ok(data) = client.serialize_packet(&packet) {
+                        client.try_enqueue_packet(data);
+                    }
+                }
+            }
+
             // Vanilla `ServerEntity.sendPairingData` sends every slot. A player's main hand is in its
             // inventory, not in `entity_equipment`.
             let holder = self.entity.get_player();

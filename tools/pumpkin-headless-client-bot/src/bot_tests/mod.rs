@@ -1,5 +1,6 @@
 mod arena_recette;
 mod attack_event;
+mod attributes_on_pairing;
 mod embedded_stop;
 mod explosion_knockback;
 mod held_item_broadcast;
@@ -102,6 +103,10 @@ pub async fn run_bot_tests(
 
     if selected("held_item_broadcast") {
         held_item_broadcast::run_held_item_broadcast_test(server, addr, summary_lines).await?;
+    }
+
+    if selected("attributes_on_pairing") {
+        attributes_on_pairing::run_attributes_on_pairing_test(server, addr, summary_lines).await?;
     }
 
     if selected("embedded_stop") {
