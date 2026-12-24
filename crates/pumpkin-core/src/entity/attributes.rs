@@ -3,6 +3,9 @@ use pumpkin_data::attributes::Attributes;
 use pumpkin_data::entity::EntityType;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
+use pumpkin_protocol::codec::var_int::VarInt;
+use pumpkin_protocol::java::client::play::AttributeModifier as JeAttributeModifier;
+use pumpkin_protocol::java::client::play::Property as JeProperty;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
@@ -235,6 +238,36 @@ pub fn apply_attributes(living: &LivingEntity, packed: &[NbtTag]) {
     }
 }
 
+fn java_modifiers(instance: &AttributeInstance) -> Vec<JeAttributeModifier> {
+    instance
+        .modifiers
+        .iter()
+        .map(|m| JeAttributeModifier::new(m.id.clone(), m.amount, m.operation as i8))
+        .collect()
+}
+
+/// Vanilla `AttributeMap.getSyncableAttributes`, as `ServerEntity.sendPairingData` sends it to a new viewer.
+/// The attribute lock is released on return.
+#[must_use]
+pub fn syncable_properties(living: &LivingEntity) -> Vec<JeProperty> {
+    let mut properties: Vec<JeProperty> = living
+        .attributes
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter(|(id, _)| attributes_by_id(**id).is_some_and(|a| a.client_syncable))
+        .map(|(id, instance)| {
+            JeProperty::new(
+                VarInt(i32::from(*id)),
+                instance.base_value,
+                java_modifiers(instance),
+            )
+        })
+        .collect();
+    properties.sort_unstable_by_key(|property| property.id.0);
+    properties
+}
+
 /// Send updates for multiple attributes in a single packet for the given living entity.
 pub fn send_attribute_updates_for_living(
     living: &crate::entity::living::LivingEntity,
@@ -243,11 +276,8 @@ pub fn send_attribute_updates_for_living(
     use pumpkin_protocol::bedrock::client::update_attributes::{
         AttributeData as BeAttribute, CUpdateAttributes as BePacket,
     };
-    use pumpkin_protocol::codec::var_int::VarInt;
     use pumpkin_protocol::codec::var_ulong::VarULong;
-    use pumpkin_protocol::java::client::play::AttributeModifier as JeAttrMod;
     use pumpkin_protocol::java::client::play::CUpdateAttributes as JePacket;
-    use pumpkin_protocol::java::client::play::Property as JeProperty;
 
     let mut je_properties: Vec<JeProperty> = Vec::with_capacity(attributes.len());
     let mut be_attributes: Vec<BeAttribute> = Vec::with_capacity(attributes.len());
@@ -257,22 +287,12 @@ pub fn send_attribute_updates_for_living(
         let effective_value = living.get_attribute_value(&attribute);
 
         if attribute.client_syncable {
-            // Pull modifiers for this attribute
-            let mut modifiers = Vec::new();
-            if let Some(inst) = living
+            let modifiers = living
                 .attributes
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&attribute.id)
-            {
-                for mod_inst in &inst.modifiers {
-                    modifiers.push(JeAttrMod::new(
-                        mod_inst.id.clone(),
-                        mod_inst.amount,
-                        mod_inst.operation as i8,
-                    ));
-                }
-            }
+                .map_or_else(Vec::new, java_modifiers);
 
             // Move modifiers into the property
             je_properties.push(JeProperty::new(

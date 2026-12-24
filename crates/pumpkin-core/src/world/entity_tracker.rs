@@ -29,8 +29,8 @@ use pumpkin_protocol::codec::var_long::VarLong;
 use pumpkin_protocol::codec::{var_uint::VarUInt, var_ulong::VarULong};
 use pumpkin_protocol::java::client::play::{
     CEntityPositionSync, CEntityVelocity, CHeadRot, CMoveMinecartAlongTrack, CProjectilePower,
-    CRemoveEntities, CSetEntityMetadata, CSetEquipment, CSetPassengers, CUpdateEntityPos,
-    CUpdateEntityPosRot, CUpdateEntityRot, Metadata, MinecartStep,
+    CRemoveEntities, CSetEntityMetadata, CSetEquipment, CSetPassengers, CUpdateAttributes,
+    CUpdateEntityPos, CUpdateEntityPosRot, CUpdateEntityRot, Metadata, MinecartStep,
 };
 use pumpkin_protocol::ser::NetworkReadExt;
 use pumpkin_protocol::serial::{PacketRead, PacketWrite};
@@ -44,6 +44,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use uuid::Uuid;
 
+use crate::entity::attributes::syncable_properties;
 use crate::entity::decoration::item_frame::ItemFrameEntity;
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase};
@@ -1119,6 +1120,17 @@ impl TrackedEntity {
         }
 
         if let Some(living) = self.entity.get_living_entity() {
+            // Vanilla `ServerEntity.sendPairingData`: after the metadata, before the equipment.
+            if let ClientPlatform::Java(client) = player.client.as_ref() {
+                let properties = syncable_properties(living);
+                if !properties.is_empty() {
+                    let packet = CUpdateAttributes::new(self.entity_id.into(), properties);
+                    if let Ok(data) = client.serialize_packet(&packet) {
+                        enqueue(data);
+                    }
+                }
+            }
+
             match player.client.as_ref() {
                 ClientPlatform::Java(client) => {
                     // Acquire the viewer before equipment or effects on both platforms.
@@ -1543,6 +1555,7 @@ impl TrackedEntity {
             CUpdateMobEffect::to_id(CURRENT_MC_VERSION),
             CRemoveMobEffect::to_id(CURRENT_MC_VERSION),
             CSetEquipment::to_id(CURRENT_MC_VERSION),
+            CUpdateAttributes::to_id(CURRENT_MC_VERSION),
         ]
         .contains(&id)
         {
