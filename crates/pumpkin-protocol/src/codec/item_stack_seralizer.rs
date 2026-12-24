@@ -1054,7 +1054,8 @@ mod legacy_weapon_tests {
     use super::*;
     use crate::ServerPacket;
     use crate::java::server::play::SSetCreativeSlot;
-    use pumpkin_data::data_component_impl::{Modifier, ModifierDisplay, Operation};
+    use pumpkin_data::data_component_impl::{IdOr, Modifier, ModifierDisplay, Operation};
+    use pumpkin_data::sound::Sound;
 
     /// Attack damage shown by a 26.x client: the base modifier plus the player's base 1.
     fn shown(stack: &ItemStack) -> f64 {
@@ -1183,7 +1184,8 @@ mod legacy_weapon_tests {
         }
     }
 
-    /// Expected values: `CODEC.encodeStart(HashOps.CRC32C_INSTANCE)` of the 26.3 client classes.
+    /// Expected values: `CODEC.encodeStart` of the 26.4.1 client classes, with `HashOps.CRC32C_INSTANCE`
+    /// in a `RegistryOps` as in `ClientPacketListener`.
     #[test]
     fn component_hashes_match_the_client() {
         let hash = |stack: &ItemStack, id: DataComponent| {
@@ -1202,7 +1204,15 @@ mod legacy_weapon_tests {
         let sword = wire_stack_with(&sword, true);
         assert_eq!(hash(&sword, DataComponent::AttributeModifiers), 723_114_751);
         assert_eq!(hash(&sword, DataComponent::AttackRange), 2_009_325_432);
-        assert_eq!(hash(&sword, DataComponent::Consumable), 1_646_079_653);
+        assert_eq!(hash(&sword, DataComponent::Consumable), 768_874_157);
+        let food = ConsumableImpl::new(
+            1.6,
+            ConsumeAnimation::Eat,
+            Some(IdOr::Id(Sound::EntityGenericEat)),
+            true,
+            Cow::Borrowed(&[]),
+        );
+        assert_eq!(food.get_hash(), -1_537_764_575);
         let hidden = AttributeModifiersImpl {
             attribute_modifiers: Cow::Owned(vec![Modifier {
                 r#type: &Attributes::ARMOR,
