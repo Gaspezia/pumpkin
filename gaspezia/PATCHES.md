@@ -782,6 +782,17 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - Fichiers : `crates/pumpkin-protocol/src/codec/item_stack_seralizer.rs`, `java/server/play/set_creative_slot.rs`, `crates/pumpkin-data/src/legacy_weapons.rs`, `data_component_impl/{mod,combat,food}.rs`, `crates/pumpkin-core/src/entity/combat_legacy.rs`.
 - Tests : `pumpkin-protocol` `legacy_weapon_tests`.
 
+### Patch 92 : les attributs sont envoyes au nouvel observateur
+
+- Symptome (`Gaspezia/Backlogs#458`) : une entite vivante a l'attribut `scale` modifie garde sa taille normale pour un joueur qui arrive ensuite ; de meme pour les autres attributs synchronisables (vitesse, etc.), qui n'etaient diffuses qu'a leur changement.
+- Cause : `TrackedEntity::add_pairing` n'envoyait pas `CUpdateAttributes`.
+- Correctif : `add_pairing` envoie au seul nouvel observateur Java les attributs synchronisables de l'entite (`entity::attributes::syncable_properties` : valeur de base et modificateurs), apres les metadonnees et avant l'equipement et les passagers, comme vanilla `ServerEntity.sendPairingData`. Aucun paquet sans attribut. Le verrou des attributs est rendu avant la serialisation. Bedrock inchange.
+- Ecarts : vanilla n'envoie que les instances creees dans son `AttributeMap` ; ici toutes celles du type d'entite existent, le paquet contient donc aussi des valeurs par defaut. Un changement fait sur un autre fil entre la lecture et la mise en file pourrait arriver avant l'ancienne valeur.
+- Limites : non verifie a l'ecran avec un vrai client. Seuls les joueurs changent de dimension dans ce fork (`Entity::teleport` ne deplace pas une entite d'un monde a l'autre) ; un joueur qui change de monde est reapparie, donc couvert.
+- Fichiers : `crates/pumpkin-core/src/entity/attributes.rs`, `world/entity_tracker.rs` ; test : `tools/pumpkin-headless-client-bot/src/bot_tests/attributes_on_pairing.rs`.
+- Tests : `BOT_TEST=attributes_on_pairing`, deux vrais clients : mouton et joueur a l'echelle modifiee, ordre des paquets, entite non vivante, rien a l'observateur deja present.
+- Proposable upstream : oui (`upstream/master` @ `2abfd3266` : `add_pairing`, dans `world/entities/entity_tracker.rs`, n'envoie pas les attributs).
+
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 
 Gaspezia/Backlogs#293. Fusion de `upstream/master` @ `3a28fa8db` (158 commits depuis `2285efe83`, dont #4606 « add v0.2 guest SDK » et #4609 « event devient une ressource ») dans `gaspezia` @ `98836825c`, par `git merge` comme `update.sh` (pas de rebase, pas de relecture des PR). `gaspezia` ne bouge pas tant que les 7 modes ne sont pas valides en staging.
