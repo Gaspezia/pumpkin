@@ -1,8 +1,8 @@
 use super::Digest;
 use crate::data_component_impl::basic::SoundEvent;
 use crate::data_component_impl::{
-    DataComponentImpl, IDSet, IdOr, get_f32_hash, get_i32_hash, get_idor, get_idor_hash,
-    get_idset_hash, get_str_hash, put_idor,
+    DataComponentImpl, IDSet, IdOr, get_f32_hash, get_float_hash, get_i32_hash, get_idor,
+    get_idor_hash, get_idset_hash, get_list_hash, get_map_hash, get_str_hash, put_idor,
 };
 use crate::effect::StatusEffect;
 use crate::item::Item;
@@ -370,17 +370,50 @@ impl DataComponentImpl for ConsumableImpl {
         NbtTag::Compound(compound)
     }
     fn get_hash(&self) -> i32 {
-        let mut digest = Digest::new();
-        digest.update(&[2u8]);
-        digest.update(&get_f32_hash(self.consume_seconds).to_le_bytes());
-        digest.update(&get_i32_hash(self.animation as i32).to_le_bytes());
-        digest.update(&get_idor_hash(&self.sound_event).to_be_bytes());
-        digest.update(&[self.consume_particles as u8]);
-        for effect in self.effects.iter() {
-            digest.update(&effect.get_hash().to_le_bytes());
+        // Vanilla `Consumable.CODEC`: a map that leaves out the fields equal to their default.
+        let mut entries = Vec::new();
+        if self.consume_seconds.to_bits() != 1.6f32.to_bits() {
+            entries.push((
+                get_str_hash("consume_seconds"),
+                get_float_hash(self.consume_seconds),
+            ));
         }
-        digest.update(&[3u8]);
-        digest.finalize() as i32
+        if self.animation != ConsumeAnimation::Eat {
+            entries.push((
+                get_str_hash("animation"),
+                get_str_hash(self.animation.to_str()),
+            ));
+        }
+        match &self.sound_event {
+            IdOr::Id(sound) if *sound == Sound::EntityGenericEat => {}
+            IdOr::Id(sound) => entries.push((
+                get_str_hash("sound"),
+                get_str_hash(&format!("minecraft:{}", sound.to_name())),
+            )),
+            IdOr::Value(sound) => {
+                let mut value = vec![(
+                    get_str_hash("sound_id"),
+                    get_str_hash(sound.sound_name.as_str()),
+                )];
+                if let Some(range) = sound.range {
+                    value.push((get_str_hash("range"), get_float_hash(range)));
+                }
+                entries.push((get_str_hash("sound"), get_map_hash(&mut value)));
+            }
+        }
+        if !self.consume_particles {
+            let mut digest = Digest::new();
+            digest.update(&[13u8, 0]);
+            entries.push((
+                get_str_hash("has_consume_particles"),
+                digest.finalize() as u32,
+            ));
+        }
+        if !self.effects.is_empty() {
+            let effects = self.effects.iter().map(|effect| effect.get_hash() as u32);
+            entries.push((get_str_hash("on_consume_effects"), get_list_hash(effects)));
+        }
+        get_map_hash(&mut entries) as i32
     }
     default_impl!(Consumable);
 }

@@ -1,13 +1,15 @@
 use crate::VarInt;
 use crate::codec::data_component::{DataComponentCodec, deserialize, serialize};
 use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};
+use pumpkin_data::attributes::Attributes;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::{
-    AttackRangeImpl, ConsumableImpl, ConsumeAnimation, CustomDataImpl, CustomNameImpl,
-    DataComponentImpl, IdOr, ItemNameImpl,
+    AttackRangeImpl, AttributeModifiersImpl, ConsumableImpl, ConsumeAnimation, CustomDataImpl,
+    CustomNameImpl, DataComponentImpl, IdOr, ItemNameImpl,
 };
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::legacy_weapons::weapon_bonus;
 use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_nbt::tag::NbtTag;
@@ -18,12 +20,16 @@ use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `[pvp] combat = "legacy_1_8"`: swords go out with the components that give a 26.x client the
-/// 1.8 blocking pose and reach. Set at server start, then by `/combat`.
+/// 1.8 blocking pose and reach, and the 1.8 weapons and tools with their 1.8 attack damage in the
+/// tooltip. Set at server start, then by `/combat`.
 static LEGACY_SWORD_COMPONENTS: AtomicBool = AtomicBool::new(false);
 
 pub fn set_legacy_sword_components(enabled: bool) {
     LEGACY_SWORD_COMPONENTS.store(enabled, Ordering::Relaxed);
 }
+
+/// Id of the modifier carrying an item's attack damage.
+const BASE_ATTACK_DAMAGE_ID: &str = "minecraft:base_attack_damage";
 
 /// Whether swords currently go out with the 1.8 components.
 #[must_use]
@@ -34,48 +40,97 @@ pub fn legacy_sword_components() -> bool {
 /// The stack as the client must see it. A sword without its own `consumable` / `attack_range`
 /// gets: `consumable { animation block, 30 days (never eaten), no sound, no particles }` and
 /// `attack_range { reach 3.0 (6.0 creative), hitbox margin 0.1 }`, the 1.8 values.
+///
+/// A weapon or tool of the 1.8 table without its own `attribute_modifiers` gets its item's ones
+/// with the attack damage of 1.8 (the client adds the player's base 1 to it in the tooltip).
 fn wire_stack(stack: &ItemStack) -> Cow<'_, ItemStack> {
     wire_stack_with(stack, LEGACY_SWORD_COMPONENTS.load(Ordering::Relaxed))
 }
 
 fn wire_stack_with(stack: &ItemStack, legacy: bool) -> Cow<'_, ItemStack> {
-    if !legacy || stack.is_empty() || !stack.item.has_tag(&tag::Item::MINECRAFT_SWORDS) {
+    if !legacy || stack.is_empty() {
+        return Cow::Borrowed(stack);
+    }
+    let added: Vec<_> = legacy_wire_components(stack.item)
+        .into_iter()
+        // a stack's own component, or its removal, wins
+        .filter(|(id, _)| !stack.patch.iter().any(|(own, _)| own == id))
+        .collect();
+    if added.is_empty() {
         return Cow::Borrowed(stack);
     }
     let mut stack = stack.clone();
-    if stack.get_data_component::<ConsumableImpl>().is_none() {
-        stack.patch.push((
-            DataComponent::Consumable,
-            Some(
-                ConsumableImpl::new(
-                    // 30 days, under the `i32` limit in ticks
-                    2_592_000.0,
-                    ConsumeAnimation::Block,
-                    IdOr::Id(Sound::IntentionallyEmpty),
-                    false,
-                    Cow::Borrowed(&[]),
-                )
-                .to_dyn(),
-            ),
-        ));
-    }
-    if stack.get_data_component::<AttackRangeImpl>().is_none() {
-        stack.patch.push((
-            DataComponent::AttackRange,
-            Some(
-                AttackRangeImpl {
-                    min_reach: 0.0,
-                    max_reach: 3.0,
-                    min_creative_reach: 0.0,
-                    max_creative_reach: 6.0,
-                    hitbox_margin: 0.1,
-                    mob_factor: 1.0,
-                }
-                .to_dyn(),
-            ),
-        ));
-    }
+    stack
+        .patch
+        .extend(added.into_iter().map(|(id, data)| (id, Some(data))));
     Cow::Owned(stack)
+}
+
+/// The components `legacy_1_8` adds on the wire to a stack of this item.
+fn legacy_wire_components(item: &'static Item) -> Vec<(DataComponent, Box<dyn DataComponentImpl>)> {
+    let mut components = Vec::new();
+    if item.has_tag(&tag::Item::MINECRAFT_SWORDS) {
+        components.push((
+            DataComponent::Consumable,
+            ConsumableImpl::new(
+                // 30 days, under the `i32` limit in ticks
+                2_592_000.0,
+                ConsumeAnimation::Block,
+                IdOr::Id(Sound::IntentionallyEmpty),
+                false,
+                Cow::Borrowed(&[]),
+            )
+            .to_dyn(),
+        ));
+        components.push((
+            DataComponent::AttackRange,
+            AttackRangeImpl {
+                min_reach: 0.0,
+                max_reach: 3.0,
+                min_creative_reach: 0.0,
+                max_creative_reach: 6.0,
+                hitbox_margin: 0.1,
+                mob_factor: 1.0,
+            }
+            .to_dyn(),
+        ));
+    }
+    if let Some(modifiers) = legacy_attribute_modifiers(item) {
+        components.push((DataComponent::AttributeModifiers, modifiers.to_dyn()));
+    }
+    components
+}
+
+/// The item's own modifiers (attack speed included) with the 1.8 attack damage.
+fn legacy_attribute_modifiers(item: &'static Item) -> Option<AttributeModifiersImpl> {
+    let damage = weapon_bonus(item)?;
+    let mut modifiers = ItemStack::new(1, item)
+        .get_data_component::<AttributeModifiersImpl>()?
+        .attribute_modifiers
+        .to_vec();
+    for modifier in &mut modifiers {
+        if modifier.r#type == &Attributes::ATTACK_DAMAGE && modifier.id == BASE_ATTACK_DAMAGE_ID {
+            modifier.amount = damage;
+        }
+    }
+    Some(AttributeModifiersImpl {
+        attribute_modifiers: Cow::Owned(modifiers),
+    })
+}
+
+/// Undoes [`wire_stack`] on a stack the client sends back (creative mode).
+///
+/// The server must not keep the added components: its damage rules would read them as the item's
+/// own. Done whatever the mode, which may have changed since the item was sent.
+pub fn strip_legacy_wire_components(stack: &mut ItemStack) {
+    if stack.is_empty() {
+        return;
+    }
+    for (id, added) in legacy_wire_components(stack.item) {
+        stack.patch.retain(|(own, data)| {
+            !(*own == id && data.as_ref().is_some_and(|data| data.equal(added.as_ref())))
+        });
+    }
 }
 
 #[derive(Clone)]
@@ -862,8 +917,11 @@ impl OptionalItemStackHash {
 
     #[must_use]
     pub fn hash_equals(&self, other: &ItemStack) -> bool {
-        // The client hashes the stack it was sent, legacy sword components included.
-        let other = &*wire_stack(other);
+        // The client hashes the stack it was sent, legacy components included.
+        self.matches_wire(&wire_stack(other))
+    }
+
+    fn matches_wire(&self, other: &ItemStack) -> bool {
         if let Some(hash) = &self.0 {
             if hash.item_id != other.item.id.into() || hash.count != other.item_count.into() {
                 return false;
@@ -979,6 +1037,192 @@ mod legacy_sword_tests {
         let stone = ItemStack::new(1, &Item::STONE);
         assert!(matches!(wire_stack_with(&stone, true), Cow::Borrowed(_)));
         assert_eq!(wire.patch.len(), wire_stack_with(&wire, true).patch.len());
+    }
+}
+
+#[cfg(test)]
+mod legacy_weapon_tests {
+    use super::*;
+    use crate::ServerPacket;
+    use crate::java::server::play::SSetCreativeSlot;
+    use pumpkin_data::data_component_impl::{Modifier, ModifierDisplay, Operation};
+
+    /// Attack damage shown by a 26.x client: the base modifier plus the player's base 1.
+    fn shown(stack: &ItemStack) -> f64 {
+        stack
+            .get_data_component::<AttributeModifiersImpl>()
+            .unwrap()
+            .attribute_modifiers
+            .iter()
+            .filter(|modifier| modifier.id == BASE_ATTACK_DAMAGE_ID)
+            .map(|modifier| modifier.amount)
+            .sum::<f64>()
+            + 1.0
+    }
+
+    const TABLE: [(&Item, f64); 20] = [
+        (&Item::WOODEN_SWORD, 5.0),
+        (&Item::STONE_SWORD, 6.0),
+        (&Item::IRON_SWORD, 7.0),
+        (&Item::DIAMOND_SWORD, 8.0),
+        (&Item::GOLDEN_SWORD, 5.0),
+        (&Item::WOODEN_AXE, 4.0),
+        (&Item::STONE_AXE, 5.0),
+        (&Item::IRON_AXE, 6.0),
+        (&Item::DIAMOND_AXE, 7.0),
+        (&Item::GOLDEN_AXE, 4.0),
+        (&Item::WOODEN_PICKAXE, 3.0),
+        (&Item::STONE_PICKAXE, 4.0),
+        (&Item::IRON_PICKAXE, 5.0),
+        (&Item::DIAMOND_PICKAXE, 6.0),
+        (&Item::GOLDEN_PICKAXE, 3.0),
+        (&Item::WOODEN_SHOVEL, 2.0),
+        (&Item::STONE_SHOVEL, 3.0),
+        (&Item::IRON_SHOVEL, 4.0),
+        (&Item::DIAMOND_SHOVEL, 5.0),
+        (&Item::GOLDEN_SHOVEL, 2.0),
+    ];
+
+    #[test]
+    fn every_1_8_weapon_shows_the_applied_damage_and_keeps_the_rest() {
+        for (item, expected) in TABLE {
+            let stack = ItemStack::new(1, item);
+            let wire = wire_stack_with(&stack, true);
+            assert!(
+                (shown(&wire) - expected).abs() < 1.0e-9,
+                "{}: {}",
+                item.registry_key,
+                shown(&wire)
+            );
+            // every other modifier (attack speed) is the item's own
+            let others = |stack: &ItemStack| {
+                stack
+                    .get_data_component::<AttributeModifiersImpl>()
+                    .unwrap()
+                    .attribute_modifiers
+                    .iter()
+                    .filter(|modifier| modifier.id != BASE_ATTACK_DAMAGE_ID)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(others(&wire), others(&stack));
+            // the server's stack is untouched
+            assert!(stack.patch.is_empty());
+        }
+    }
+
+    #[test]
+    fn modern_mode_and_items_outside_the_table_go_out_unchanged() {
+        let axe = ItemStack::new(1, &Item::DIAMOND_AXE);
+        assert!(matches!(wire_stack_with(&axe, false), Cow::Borrowed(_)));
+        for item in [&Item::DIAMOND_HOE, &Item::NETHERITE_AXE, &Item::STICK] {
+            let stack = ItemStack::new(1, item);
+            assert!(matches!(wire_stack_with(&stack, true), Cow::Borrowed(_)));
+        }
+    }
+
+    #[test]
+    fn own_attribute_modifiers_are_not_overwritten() {
+        let mut axe = ItemStack::new(1, &Item::DIAMOND_AXE);
+        axe.patch.push((
+            DataComponent::AttributeModifiers,
+            Some(
+                AttributeModifiersImpl {
+                    attribute_modifiers: Cow::Owned(vec![Modifier {
+                        r#type: &Attributes::ATTACK_DAMAGE,
+                        id: Cow::Borrowed(BASE_ATTACK_DAMAGE_ID),
+                        amount: 20.0,
+                        operation: Operation::AddValue,
+                        slot: pumpkin_data::AttributeModifierSlot::MainHand,
+                        display: ModifierDisplay::Default,
+                    }]),
+                }
+                .to_dyn(),
+            ),
+        ));
+        assert!(matches!(wire_stack_with(&axe, true), Cow::Borrowed(_)));
+        let mut stripped = axe.clone();
+        strip_legacy_wire_components(&mut stripped);
+        assert_eq!(stripped.patch.len(), 1);
+
+        let mut removed = ItemStack::new(1, &Item::DIAMOND_AXE);
+        removed
+            .patch
+            .push((DataComponent::AttributeModifiers, None));
+        assert!(matches!(wire_stack_with(&removed, true), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn creative_item_sent_back_loses_the_added_components() {
+        for item in [&Item::DIAMOND_AXE, &Item::DIAMOND_SWORD] {
+            let wire = wire_stack_with(&ItemStack::new(1, item), true).into_owned();
+            assert!(!wire.patch.is_empty());
+            let version = JavaMinecraftVersion::V_26_3;
+            let mut packet = Vec::new();
+            crate::ClientPacket::write_packet_data(
+                &SSetCreativeSlot::new(36, ItemStackSerializer(Cow::Owned(wire))),
+                &mut packet,
+                &version,
+            )
+            .unwrap();
+            let read = SSetCreativeSlot::read(&mut packet.as_slice(), &version).unwrap();
+            assert!(
+                read.clicked_item.0.patch.is_empty(),
+                "{}",
+                item.registry_key
+            );
+        }
+    }
+
+    /// Expected values: `CODEC.encodeStart(HashOps.CRC32C_INSTANCE)` of the 26.3 client classes.
+    #[test]
+    fn component_hashes_match_the_client() {
+        let hash = |stack: &ItemStack, id: DataComponent| {
+            stack
+                .patch
+                .iter()
+                .find(|(own, _)| *own == id)
+                .and_then(|(_, data)| data.as_ref())
+                .unwrap()
+                .get_hash()
+        };
+        let axe = ItemStack::new(1, &Item::DIAMOND_AXE);
+        let axe = wire_stack_with(&axe, true);
+        assert_eq!(hash(&axe, DataComponent::AttributeModifiers), 1_694_484_002);
+        let sword = ItemStack::new(1, &Item::DIAMOND_SWORD);
+        let sword = wire_stack_with(&sword, true);
+        assert_eq!(hash(&sword, DataComponent::AttributeModifiers), 723_114_751);
+        assert_eq!(hash(&sword, DataComponent::AttackRange), 2_009_325_432);
+        assert_eq!(hash(&sword, DataComponent::Consumable), 1_646_079_653);
+        let hidden = AttributeModifiersImpl {
+            attribute_modifiers: Cow::Owned(vec![Modifier {
+                r#type: &Attributes::ARMOR,
+                id: Cow::Borrowed("test:x"),
+                amount: 2.5,
+                operation: Operation::AddMultipliedTotal,
+                slot: pumpkin_data::AttributeModifierSlot::Any,
+                display: ModifierDisplay::Hidden,
+            }]),
+        };
+        assert_eq!(hidden.get_hash(), 1_003_419_723);
+    }
+
+    #[test]
+    fn click_hash_of_the_sent_weapon_matches_the_server_stack() {
+        let axe = ItemStack::new(1, &Item::DIAMOND_AXE);
+        let click = OptionalItemStackHash(Some(ItemStackHash {
+            item_id: axe.item.id.into(),
+            count: 1.into(),
+            components: ItemComponentHash {
+                added: vec![(
+                    VarInt::from(DataComponent::AttributeModifiers.to_id()),
+                    1_694_484_002,
+                )],
+                removed: Vec::new(),
+            },
+        }));
+        assert!(click.matches_wire(&wire_stack_with(&axe, true)));
+        assert!(!click.matches_wire(&wire_stack_with(&axe, false)));
     }
 }
 
