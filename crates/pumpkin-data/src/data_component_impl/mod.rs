@@ -155,6 +155,45 @@ pub fn get_f32_hash(val: f32) -> u32 {
     digest.finalize() as u32
 }
 
+// Exact pieces of vanilla's `HashOps`, one tag byte per value type.
+
+fn get_float_hash(val: f32) -> u32 {
+    let mut digest = Digest::new();
+    digest.update(&[10u8]);
+    digest.update(&val.to_bits().to_le_bytes());
+    digest.finalize() as u32
+}
+
+fn get_double_hash(val: f64) -> u32 {
+    let mut digest = Digest::new();
+    digest.update(&[11u8]);
+    digest.update(&val.to_bits().to_le_bytes());
+    digest.finalize() as u32
+}
+
+/// Hash of a map, from the hashes of its keys and values: vanilla sorts the entries by them.
+fn get_map_hash(entries: &mut [(u32, u32)]) -> u32 {
+    entries.sort_unstable();
+    let mut digest = Digest::new();
+    digest.update(&[2u8]);
+    for (key, value) in entries.iter() {
+        digest.update(&key.to_le_bytes());
+        digest.update(&value.to_le_bytes());
+    }
+    digest.update(&[3u8]);
+    digest.finalize() as u32
+}
+
+fn get_list_hash(values: impl Iterator<Item = u32>) -> u32 {
+    let mut digest = Digest::new();
+    digest.update(&[4u8]);
+    for value in values {
+        digest.update(&value.to_le_bytes());
+    }
+    digest.update(&[5u8]);
+    digest.finalize() as u32
+}
+
 pub fn get_idor_hash(val: &IdOr<basic::SoundEvent>) -> u32 {
     let mut digest = Digest::new();
     digest.update(&[6u8]);

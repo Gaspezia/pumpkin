@@ -11,7 +11,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use pumpkin_config::CombatMode;
-use pumpkin_data::item::Item;
 use pumpkin_util::math::vector3::Vector3;
 
 /// Combat mode of the server, switchable at runtime (`/combat`). Starts from `[pvp] combat`.
@@ -52,67 +51,8 @@ const EXTRA_VERTICAL: f64 = 0.1;
 /// Largest component of a velocity packet in 1.8.
 pub const PACKET_VELOCITY_LIMIT: f64 = 3.9;
 
-/// Item attack bonus (on top of the player's base 1.0) in 1.8, for the tools that exist there.
-#[must_use]
-pub fn weapon_bonus(item: &Item) -> Option<f64> {
-    // (sword, axe, pickaxe, shovel) share the tier: wood 0, stone 1, iron 2, diamond 3, gold 0.
-    const TIERS: [([&Item; 4], f64); 5] = [
-        (
-            [
-                &Item::WOODEN_SWORD,
-                &Item::WOODEN_AXE,
-                &Item::WOODEN_PICKAXE,
-                &Item::WOODEN_SHOVEL,
-            ],
-            0.0,
-        ),
-        (
-            [
-                &Item::STONE_SWORD,
-                &Item::STONE_AXE,
-                &Item::STONE_PICKAXE,
-                &Item::STONE_SHOVEL,
-            ],
-            1.0,
-        ),
-        (
-            [
-                &Item::IRON_SWORD,
-                &Item::IRON_AXE,
-                &Item::IRON_PICKAXE,
-                &Item::IRON_SHOVEL,
-            ],
-            2.0,
-        ),
-        (
-            [
-                &Item::DIAMOND_SWORD,
-                &Item::DIAMOND_AXE,
-                &Item::DIAMOND_PICKAXE,
-                &Item::DIAMOND_SHOVEL,
-            ],
-            3.0,
-        ),
-        (
-            [
-                &Item::GOLDEN_SWORD,
-                &Item::GOLDEN_AXE,
-                &Item::GOLDEN_PICKAXE,
-                &Item::GOLDEN_SHOVEL,
-            ],
-            0.0,
-        ),
-    ];
-    const KIND_BASE: [f64; 4] = [4.0, 3.0, 2.0, 1.0];
-    for (items, tier) in TIERS {
-        for (index, candidate) in items.iter().enumerate() {
-            if candidate.id == item.id {
-                return Some(KIND_BASE[index] + tier);
-            }
-        }
-    }
-    None
-}
+// The 1.8 weapon table lives in `pumpkin-data`: the item sent to the client shows the same figures.
+pub use pumpkin_data::legacy_weapons::weapon_bonus;
 
 /// Attack damage attribute after the Strength / Weakness modifiers of 1.8.
 ///
@@ -416,6 +356,7 @@ pub fn explosion_push_reduced(d10: f64, blast_level: i32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pumpkin_data::item::Item;
 
     #[test]
     fn sword_block_leaves_a_zero_hit_at_zero() {

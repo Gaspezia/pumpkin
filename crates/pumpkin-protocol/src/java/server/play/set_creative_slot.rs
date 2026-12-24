@@ -4,7 +4,7 @@ use pumpkin_util::version::JavaMinecraftVersion;
 
 use crate::{
     ServerPacket,
-    codec::item_stack_seralizer::ItemStackSerializer,
+    codec::item_stack_seralizer::{ItemStackSerializer, strip_legacy_wire_components},
     ser::{NetworkReadExt, ReadingError},
 };
 
@@ -28,11 +28,13 @@ impl<'a> ServerPacket<'a> for SSetCreativeSlot {
         } else {
             read.get_i16_be()?
         };
-        let clicked_item = if *version >= JavaMinecraftVersion::V_1_21_5 {
+        let mut clicked_item = if *version >= JavaMinecraftVersion::V_1_21_5 {
             ItemStackSerializer::read_length_prefixed_optional(&mut read)?
         } else {
             ItemStackSerializer::read(&mut read)?
         };
+        // the client sends back the stack it was sent, legacy components included
+        strip_legacy_wire_components(clicked_item.0.to_mut());
         Ok(Self { slot, clicked_item })
     }
 }
