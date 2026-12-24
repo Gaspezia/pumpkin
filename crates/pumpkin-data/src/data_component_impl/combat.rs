@@ -5,8 +5,9 @@ use crate::attributes::Attributes;
 use crate::damage::DamageType;
 use crate::data_component_impl::basic::SoundEvent;
 use crate::data_component_impl::{
-    DataComponentImpl, EquipmentSlot, IDSet, IdOr, get_f32_hash, get_i32_hash, get_idor,
-    get_idor_hash, get_idset_hash, get_optional_idor, get_str_hash, put_idor,
+    DataComponentImpl, EquipmentSlot, IDSet, IdOr, get_double_hash, get_f32_hash, get_float_hash,
+    get_i32_hash, get_idor, get_idor_hash, get_idset_hash, get_list_hash, get_map_hash,
+    get_optional_idor, get_str_hash, put_idor,
 };
 use crate::entity_type::EntityType;
 use crate::item::Item;
@@ -252,6 +253,42 @@ impl DataComponentImpl for AttributeModifiersImpl {
             list.push(NbtTag::Compound(comp));
         }
         NbtTag::List(list)
+    }
+    fn get_hash(&self) -> i32 {
+        // Vanilla `ItemAttributeModifiers.CODEC`: a list of maps, `slot` and `display` left out
+        // at their default. An `override` display holds a text component, not hashed here: 0.
+        let namespaced = |id: &str| {
+            if id.contains(':') {
+                get_str_hash(id)
+            } else {
+                get_str_hash(&format!("minecraft:{id}"))
+            }
+        };
+        let mut modifiers = Vec::with_capacity(self.attribute_modifiers.len());
+        for m in self.attribute_modifiers.iter() {
+            let mut entries = vec![
+                (get_str_hash("type"), namespaced(m.r#type.name)),
+                (get_str_hash("id"), namespaced(&m.id)),
+                (get_str_hash("amount"), get_double_hash(m.amount)),
+                (
+                    get_str_hash("operation"),
+                    get_str_hash(m.operation.to_name()),
+                ),
+            ];
+            if !matches!(m.slot, crate::AttributeModifierSlot::Any) {
+                entries.push((get_str_hash("slot"), get_str_hash(slot_to_name(&m.slot))));
+            }
+            match &m.display {
+                ModifierDisplay::Default => {}
+                ModifierDisplay::Hidden => {
+                    let mut display = [(get_str_hash("type"), get_str_hash("hidden"))];
+                    entries.push((get_str_hash("display"), get_map_hash(&mut display)));
+                }
+                ModifierDisplay::Override(_) => return 0,
+            }
+            modifiers.push(get_map_hash(&mut entries));
+        }
+        get_list_hash(modifiers.into_iter()) as i32
     }
     default_impl!(AttributeModifiers);
 }
@@ -688,11 +725,22 @@ impl DataComponentImpl for AttackRangeImpl {
         NbtTag::Compound(compound)
     }
     fn get_hash(&self) -> i32 {
-        let mut digest = Digest::new();
-        for value in self.values() {
-            digest.update(&get_f32_hash(value).to_le_bytes());
-        }
-        digest.finalize() as i32
+        // Vanilla `AttackRange.CODEC`: a map that leaves out the fields equal to their default.
+        const FIELDS: [(&str, f32); 6] = [
+            ("min_reach", 0.0),
+            ("max_reach", 3.0),
+            ("min_creative_reach", 0.0),
+            ("max_creative_reach", 5.0),
+            ("hitbox_margin", 0.3),
+            ("mob_factor", 1.0),
+        ];
+        let mut entries: Vec<(u32, u32)> = FIELDS
+            .iter()
+            .zip(self.values())
+            .filter(|((_, default), value)| value.to_bits() != default.to_bits())
+            .map(|((name, _), value)| (get_str_hash(name), get_float_hash(value)))
+            .collect();
+        get_map_hash(&mut entries) as i32
     }
     default_impl!(AttackRange);
 }
