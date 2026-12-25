@@ -78,6 +78,9 @@ Avant, depuis le 2026-12-07 (branche `gaspezia-next`, Gaspezia/Backlogs#293) : b
 | 89 | En combat moderne, l'exposition d'une explosion compte la rangee des pieds (sol plat : 1 au lieu de 36/45) ; le 1.8 ne change pas | branche `fix/projectiles-explosions` | Pumpkin-MC#4739 (ouverte, corrige `clip.rs`, non repris) | Gaspezia/Backlogs#422 | 2026-12-22 |
 | 90 | L'objet tenu par un joueur est annonce aux autres : a l'entree a portee, et a chaque changement (comparaison par tick des deux mains et de l'armure), comme vanilla `sendPairingData` et `detectEquipmentUpdates` | branche `gaspezia-patch/held-item-broadcast` | aucune (proposable) | PR Gaspezia/pumpkin (Gaspezia/Backlogs#424) | 2026-12-22 |
 | 91 | En `legacy_1_8`, l'info-bulle des armes et outils affiche les degats 1.8 reellement appliques (modificateur d'attribut envoye au client seulement) ; hachages `attribute_modifiers`, `attack_range` et `consumable` conformes au client | branche `fix/infobulle-degats-1-8` | aucune (propre au fork ; les hachages sont proposables) | PR Gaspezia/pumpkin (Gaspezia/Backlogs#449) | 2026-12-24 |
+| 93 | Une fin de minage est acceptee apres un abandon, si le bloc est le dernier commence (minage repris en sautant) | branche `fix/reprise-5323-5397-264` | Pumpkin-MC#5323 (fusionnee, reprise telle quelle ; le test est a nous) | Gaspezia/Backlogs#487 | 2026-12-25 |
+| 94 | Le keep-alive ne coupe plus la lecture d'un paquet recu a moitie (deux boucles separees) | branche `fix/reprise-5323-5397-264` | Pumpkin-MC#5397 (fusionnee, reprise telle quelle) | Gaspezia/Backlogs#487 | 2026-12-25 |
+| 95 | Le temps de minage repart de zero quand le joueur casse son bloc : un bloc repose au meme endroit ne se recasse pas d'un coup | branche `fix/reprise-5323-5397-264` | aucune (propre au fork, plus strict que vanilla) | Gaspezia/Backlogs#487 | 2026-12-26 |
 | 37 | Combat PvP 1.8, lot 3 (L7, canne a peche) : lancer 1,5, gravite 0,04 puis trainee 0,92/0,5, accroche par un coup a 0 degat (recul et invulnerabilite), jamais de traction d'un joueur, flotteur retire si la canne n'est plus tenue | branche `gaspezia-patch/pvp18-rod` | aucune (propre au fork) | PR Gaspezia/pumpkin #39 | 2026-11-21 |
 | 36 | Combat PvP 1.8, lot 3 (L6, projectiles) : depart a l'oeil avec decalage lateral 0,16, imprecision gaussienne 0,0075, ordre deplacement-trainee-gravite des objets lances, fleche dans l'eau, marge de collision 0,3, tireur touchable apres 5 ticks, Frappe sans resistance, potion jetable | branche `gaspezia-patch/pvp18-projectiles` | aucune (propre au fork) | PR Gaspezia/pumpkin #38 | 2026-11-21 |
 | 18 | `hide-player` masque reellement le joueur cote client (destruction de l'entite, plus de spawn tant qu'il est cache, retrait de la tab list) ; `show-player` restaure | branche `gaspezia-patch/hide-player` | aucune (proposable) | PR Gaspezia/pumpkin (lot 3 du 2026-11-20) | 2026-11-20 |
@@ -793,6 +796,14 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - Fichiers : `crates/pumpkin-core/src/entity/attributes.rs`, `world/entity_tracker.rs` ; test : `tools/pumpkin-headless-client-bot/src/bot_tests/attributes_on_pairing.rs`.
 - Tests : `BOT_TEST=attributes_on_pairing`, deux vrais clients : mouton et joueur a l'echelle modifiee, ordre des paquets, entite non vivante, rien a l'observateur deja present.
 - Proposable upstream : oui (`upstream/master` @ `2abfd3266` : `add_pairing`, dans `world/entities/entity_tracker.rs`, n'envoie pas les attributs).
+
+### Patches 93 a 95 : deux correctifs de la 0.3.1 repris seuls, et leur protection
+
+- 93 : en minant un bloc atteignable seulement en sautant, le client envoie `CancelledDigging` puis `FinishedDigging`, sans nouveau debut ; l'hote ignorait la fin et le bloc reapparaissait. La duree reste comptee depuis le debut du minage, comme vanilla. Test ajoute : `a_dig_resumed_after_an_abort_breaks_only_its_own_block`.
+- 93, autre cas couvert : bouton maintenu sur un bloc repose au meme endroit, le client n'envoie pas de nouveau debut. Vanilla garde alors l'heure du premier minage ; voir le patch 95.
+- 95 : sans lui, le patch 93 laissait un client modifie envoyer une fin seule sur un bloc repose (obsidienne d'un lit en BedWars) et le casser aussitot. `Player::break_block` remet `start_mining_time` au tick courant si le bloc casse est la cible. Un client normal compte lui aussi depuis zero. Meme test que le patch 93.
+- 94 : `get_raw_packet` ne supporte pas l'annulation ; un keep-alive tombant au milieu d'un paquet jetait les octets deja lus. Tests amont dans `keep_alive.rs`.
+- A la fusion de la 0.3.1 : prendre la version amont, garder le test du patch 93.
 
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 

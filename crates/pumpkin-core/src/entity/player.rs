@@ -7675,6 +7675,19 @@ impl Player {
         !state.tool_required() || self.inventory().held_item().is_correct_for_drops(block)
     }
 
+    /// A finished dig needs no new start, so a block placed back at the mined position must not
+    /// inherit the time spent on the broken one. Vanilla keeps that time.
+    fn restart_mining_time(&self, position: &BlockPos) {
+        let mining_pos = *self
+            .mining_pos
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if mining_pos == *position {
+            self.start_mining_time
+                .store(self.tick_counter.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+    }
+
     /// Vanilla `ServerPlayerGameMode.destroyBlock` plus the survival after-break effects.
     /// Breaks the block at `position` in `world`, the world the caller checked reach and
     /// progress in. Fails if the player is no longer in it.
@@ -7701,6 +7714,7 @@ impl Player {
         else {
             return false;
         };
+        self.restart_mining_time(position);
         // Completes the block (other door half...) even if an event moved the player.
         let (block, state) = BlockState::from_id_with_block(broken_state_id);
         server
