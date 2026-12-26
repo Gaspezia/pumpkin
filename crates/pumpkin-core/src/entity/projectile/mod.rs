@@ -212,7 +212,7 @@ impl ThrownItemEntity {
 
         // Block effects can change the velocity.
         let packet = CEntityVelocity::new(entity.entity_id.into(), entity.velocity.load());
-        world.broadcast_to_chunk(entity.chunk_pos.load(), &packet);
+        world.broadcast_to_chunk_shown(entity.chunk_pos.load(), &[entity], &[], &packet);
 
         if let Some(hit) = hit
             && entity.is_alive()
@@ -489,7 +489,7 @@ impl HurtingProjectile {
         }
 
         let packet = CEntityVelocity::new(entity.entity_id.into(), entity.velocity.load());
-        world.broadcast_to_chunk(entity.chunk_pos.load(), &packet);
+        world.broadcast_to_chunk_shown(entity.chunk_pos.load(), &[entity], &[], &packet);
 
         if let Some(hit) = hit
             && entity.is_alive()

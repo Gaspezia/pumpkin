@@ -839,6 +839,8 @@ pub struct Player {
     /// `!hidden_players.is_empty()`, kept under that lock: lets `can_see` skip the lock on the
     /// tracker hot path when nothing is hidden.
     pub has_hidden: AtomicBool,
+    /// Entities hidden by default that this player is shown.
+    pub(crate) shown_entities: Mutex<std::collections::HashSet<uuid::Uuid>>,
     pub advancements: Arc<Mutex<PlayerAdvancement>>,
     pending_kills: tokio::sync::RwLock<PendingKills>,
     disconnecting_simulated: AtomicBool,
@@ -1199,6 +1201,7 @@ impl Player {
             respawn_location: AtomicCell::new(None),
             hidden_players: Mutex::new(std::collections::HashSet::new()),
             has_hidden: AtomicBool::new(false),
+            shown_entities: Mutex::new(std::collections::HashSet::new()),
             fishing_bobber: AtomicI32::new(-1),
             bedrock_skin: ArcSwap::new(Arc::new(bedrock_skin)),
             seen_credits: AtomicBool::new(false),
@@ -1578,7 +1581,7 @@ impl Player {
                     walk_speed: 0.1,
                 }],
             },
-            actor_links: entity.bedrock_actor_links(),
+            actor_links: entity.bedrock_actor_links(None),
             passenger_of_block: None,
             device_id: String::new(),
             build_platform: BuildPlatform::Unknown,
@@ -2110,7 +2113,7 @@ impl Player {
                 swing_source: None,
                 hand: 0,
             };
-            world.broadcast_editioned(&je_packet, &be_packet);
+            world.broadcast_editioned_shown(&[victim_entity], &je_packet, &be_packet);
         }
 
         self.living_entity.set_last_hurt_mob(victim.as_ref());
@@ -2127,7 +2130,7 @@ impl Player {
                 swing_source: None,
                 hand: 0,
             };
-            world.broadcast_editioned(&je_packet, &be_packet);
+            world.broadcast_editioned_shown(&[victim_entity], &je_packet, &be_packet);
         }
 
         // handle_knockback halves the strength, including the sprint bonus.
@@ -5667,11 +5670,17 @@ impl Player {
     /// kept out of `broadcast_to_player`, so it stays hidden across range and chunk changes.
     /// A player is delegated to [`Self::hide_player`] (tab list entry too). The set lives on
     /// this player, so it is dropped with it.
+    ///
+    /// An entity hidden by default is seen only between `show_entity` and this.
     pub fn hide_entity(&self, entity_id: i32, entity_uuid: uuid::Uuid) {
         if self.find_player_on_server(entity_uuid).is_some() {
             return self.hide_player(entity_uuid);
         }
         let world = self.world();
+        self.shown_entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&entity_uuid);
         if self.set_hidden(entity_uuid, true)
             && let Some(tracked) = world.entity_tracker.get_tracked_entity(entity_id)
         {
@@ -5685,12 +5694,58 @@ impl Player {
             return self.show_player(entity_uuid);
         }
         let world = self.world();
+        let tracked = world.entity_tracker.get_tracked_entity(entity_id);
+        // Only live entities hidden by default are remembered, so the set cannot grow forever.
+        if tracked.as_ref().is_some_and(|tracked| {
+            let entity = tracked.entity();
+            entity.entity_uuid == entity_uuid && entity.hidden_by_default.load(Ordering::Relaxed)
+        }) {
+            self.shown_entities
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(entity_uuid);
+        }
         self.set_hidden(entity_uuid, false);
         if let Some(me) = world.get_player_by_id(self.entity_id())
-            && let Some(tracked) = world.entity_tracker.get_tracked_entity(entity_id)
+            && let Some(tracked) = tracked
         {
             tracked.update_player(&me, &world);
         }
+    }
+
+    /// Whether `entity` may be named to this player: always, unless it is hidden by default
+    /// and was not shown.
+    pub fn can_see_entity(&self, entity: &Entity) -> bool {
+        !entity.hidden_by_default.load(Ordering::Relaxed)
+            || self
+                .shown_entities
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&entity.entity_uuid)
+    }
+
+    /// [`Self::can_see_entity`] by network id, for packets a plugin addresses itself.
+    pub fn can_see_entity_id(&self, entity_id: i32) -> bool {
+        self.world()
+            .entity_tracker
+            .get_tracked_entity(entity_id)
+            .is_none_or(|tracked| self.can_see_entity(tracked.entity()))
+    }
+
+    /// Drops what this player was told about an entity that is gone for good.
+    pub(crate) fn forget_shown_entity(&self, entity_uuid: uuid::Uuid) {
+        self.shown_entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&entity_uuid);
+        self.set_hidden(entity_uuid, false);
+    }
+
+    pub(crate) fn forget_shown_entities(&self) {
+        self.shown_entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 
     pub fn can_see(&self, other_id: &uuid::Uuid) -> bool {

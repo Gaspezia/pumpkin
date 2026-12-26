@@ -187,6 +187,9 @@ fn convert_common(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
         to_mob.persistence_required.store(true, Relaxed);
     }
 
+    if from_entity.hidden_by_default.load(Relaxed) {
+        to_entity.hidden_by_default.store(true, Relaxed);
+    }
     to_entity.set_custom_name_visible(from_entity.custom_name_visible.load(Relaxed));
     to_entity.set_on_fire(from_entity.is_on_fire());
     to_entity.set_invulnerable(from_entity.invulnerable.load(Relaxed));

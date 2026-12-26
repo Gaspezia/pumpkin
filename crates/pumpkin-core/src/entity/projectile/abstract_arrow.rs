@@ -290,7 +290,7 @@ pub fn tick<A: AbstractArrow + ?Sized>(arrow: &A, caller: &dyn EntityBase, serve
     }
 
     let packet = CEntityVelocity::new(entity.entity_id.into(), entity.velocity.load());
-    world.broadcast_to_chunk(entity.chunk_pos.load(), &packet);
+    world.broadcast_to_chunk_shown(entity.chunk_pos.load(), &[entity], &[], &packet);
 }
 
 /// Moves to the next hit along this tick's path and handles it. A piercing arrow keeps going

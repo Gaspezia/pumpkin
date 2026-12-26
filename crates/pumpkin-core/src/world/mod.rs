@@ -1521,14 +1521,38 @@ impl World {
         cause_entity_id: Option<i32>,
         position: Option<Vector3<f64>>,
     ) {
-        let je_packet = CDamageEvent::new(
-            entity.entity_id.into(),
-            damage_type_id.into(),
-            cause_entity_id.map(Into::into),
-            source_entity_id.map(Into::into),
-            position,
-        );
-        self.send_to_tracking_players_and_self(entity, &je_packet);
+        let packet = |source: Option<i32>, cause: Option<i32>| {
+            CDamageEvent::new(
+                entity.entity_id.into(),
+                damage_type_id.into(),
+                cause.map(Into::into),
+                source.map(Into::into),
+                position,
+            )
+        };
+        let hidden = |id: Option<i32>| {
+            id.and_then(|id| self.entity_tracker.get_tracked_entity(id))
+                .filter(|other| other.entity().hidden_by_default.load(Ordering::Relaxed))
+        };
+        let (source, cause) = (hidden(source_entity_id), hidden(cause_entity_id));
+        if source.is_none() && cause.is_none() {
+            let je_packet = packet(source_entity_id, cause_entity_id);
+            self.send_to_tracking_players_and_self(entity, &je_packet);
+        } else if let Some(tracked) = self.entity_tracker.get_tracked_entity(entity.entity_id) {
+            tracked.for_each_viewer_and_self(|player| {
+                let shown = |other: &Option<Arc<_>>| {
+                    other.as_ref().is_none_or(
+                        |other: &Arc<crate::world::entity_tracker::TrackedEntity>| {
+                            player.can_see_entity(other.entity())
+                        },
+                    )
+                };
+                player.try_send_client_packet(&packet(
+                    source_entity_id.filter(|_| shown(&source)),
+                    cause_entity_id.filter(|_| shown(&cause)),
+                ));
+            });
+        }
     }
 
     /// Sends an entity status update to all players tracking the specified entity.
@@ -6718,6 +6742,8 @@ impl World {
             );
         }
         if let Some(ref player) = removed_player {
+            // Leaving a world, or the server: entities hidden by default must be shown again.
+            player.forget_shown_entities();
             if fire_event {
                 self.broadcast_player_list_removal(player);
                 let uuid = player.gameprofile.id;
@@ -7214,6 +7240,11 @@ impl World {
 
         self.spawn_state.load().remove_entity(self, entity);
         self.entity_tracker.remove_entity(entity, self);
+        if reason.should_destroy() && base_entity.hidden_by_default.load(Ordering::Relaxed) {
+            for player in self.players.load().iter() {
+                player.forget_shown_entity(base_entity.entity_uuid);
+            }
+        }
         self.entities.rcu(|current_entities| {
             let mut new_entities = (**current_entities).clone();
             new_entities.retain(|e| e.get_entity().entity_id != base_entity.entity_id);
@@ -7365,14 +7396,15 @@ impl World {
                 client.try_enqueue_packet(packet_data);
             }
 
-            self.broadcast_to_chunk_except_editioned(
+            self.broadcast_to_chunk_shown_editioned(
                 chunk_pos,
+                &[from],
                 &[from.entity_uuid],
                 &je_packet,
                 &be_packet,
             );
         } else {
-            self.broadcast_to_chunk_except(chunk_pos, &[from.entity_uuid], &je_packet);
+            self.broadcast_to_chunk_shown(chunk_pos, &[from], &[from.entity_uuid], &je_packet);
         }
     }
 
@@ -8723,7 +8755,9 @@ impl World {
     pub fn set_block_destroy_stage(&self, entity_id: i32, location: BlockPos, stage: i8) {
         let chunk_pos = location.chunk_position();
         let packet = CSetBlockDestroyStage::new(entity_id.into(), location, stage);
-        self.broadcast_to_chunk(chunk_pos, &packet);
+        let digger = self.entity_tracker.get_tracked_entity(entity_id);
+        let about: Vec<&Entity> = digger.iter().map(|tracked| tracked.entity()).collect();
+        self.broadcast_to_chunk_shown(chunk_pos, &about, &[], &packet);
     }
     #[must_use]
     pub fn is_valid(dest: BlockPos) -> bool {
@@ -10226,6 +10260,72 @@ impl World {
 
         Self::broadcast_java_clients(je_packet, java_recipients.into_iter());
         Self::broadcast_bedrock_grouped(be_packet, bedrock_recipients.into_iter());
+    }
+
+    /// The watchers of `chunk_pos` that may be told of every entity in `about`, minus `except`.
+    /// The recipients are read once, so nobody joins between the check and the send.
+    fn shown_watchers<'a>(
+        players: &'a [Arc<Player>],
+        chunk_pos: Vector2<i32>,
+        about: &'a [&'a Entity],
+        except: &'a [uuid::Uuid],
+    ) -> impl Iterator<Item = &'a Arc<Player>> + Clone {
+        players.iter().filter(move |p| {
+            !except.contains(&p.get_entity().entity_uuid)
+                && p.watched_section
+                    .load()
+                    .is_within_distance(chunk_pos.x, chunk_pos.y)
+                && about.iter().all(|e| p.can_see_entity(e))
+        })
+    }
+
+    /// [`Self::broadcast_to_chunk_except`] for a packet naming the entities in `about`.
+    pub(crate) fn broadcast_to_chunk_shown<P: ClientPacket>(
+        &self,
+        chunk_pos: Vector2<i32>,
+        about: &[&Entity],
+        except: &[uuid::Uuid],
+        packet: &P,
+    ) {
+        let players = self.players.load();
+        Self::broadcast_java_players(
+            packet,
+            Self::shown_watchers(&players, chunk_pos, about, except),
+        );
+    }
+
+    /// [`Self::broadcast_to_chunk_except_editioned`] for a packet naming the entities in `about`.
+    pub(crate) fn broadcast_to_chunk_shown_editioned<J: ClientPacket, B: BClientPacket>(
+        &self,
+        chunk_pos: Vector2<i32>,
+        about: &[&Entity],
+        except: &[uuid::Uuid],
+        je_packet: &J,
+        be_packet: &B,
+    ) {
+        let players = self.players.load();
+        Self::broadcast_editioned_to(
+            je_packet,
+            be_packet,
+            Self::shown_watchers(&players, chunk_pos, about, except),
+        );
+    }
+
+    /// [`Self::broadcast_editioned`] for a packet naming the entities in `about`.
+    pub(crate) fn broadcast_editioned_shown<J: ClientPacket, B: BClientPacket>(
+        &self,
+        about: &[&Entity],
+        je_packet: &J,
+        be_packet: &B,
+    ) {
+        let players = self.players.load();
+        Self::broadcast_editioned_to(
+            je_packet,
+            be_packet,
+            players
+                .iter()
+                .filter(|p| about.iter().all(|e| p.can_see_entity(e))),
+        );
     }
 
     /// Broadcasts a packet to chunk watchers, excluding specific players.

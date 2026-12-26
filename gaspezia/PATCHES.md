@@ -82,6 +82,7 @@ Avant, depuis le 2026-12-07 (branche `gaspezia-next`, Gaspezia/Backlogs#293) : b
 | 94 | Le keep-alive ne coupe plus la lecture d'un paquet recu a moitie (deux boucles separees) | branche `fix/reprise-5323-5397-264` | Pumpkin-MC#5397 (fusionnee, reprise telle quelle) | Gaspezia/Backlogs#487 | 2026-12-25 |
 | 95 | Le temps de minage repart de zero quand le joueur casse son bloc : un bloc repose au meme endroit ne se recasse pas d'un coup | branche `fix/reprise-5323-5397-264` | aucune (propre au fork, plus strict que vanilla) | Gaspezia/Backlogs#487 | 2026-12-26 |
 | 96 | Les regles de jeu demandees par un plugin sont associees par leur nom, plus par leur position : en 26.4, `spawn_mobs = false` coupait `spawner_blocks_work` et les creatures apparaissaient | branche `fix/plugin-game-rule-order` | aucune (proposable, meme defaut dans `master` @ `42d29bf37`) | Gaspezia/Backlogs#491 | 2026-12-26 |
+| 97 | Entite cachee par defaut : `world.spawn-hidden-entity-with-uuid`, montree joueur par joueur avec `player.show-entity` (Bukkit `setVisibleByDefault(false)`) | branche `feat/entite-cachee-par-defaut` | Pumpkin-MC#3734 (demande, ouverte) ; Pumpkin-MC#4894 (fermee sans fusion) | Gaspezia/Backlogs#493, pour #461 | 2026-12-26 |
 | 37 | Combat PvP 1.8, lot 3 (L7, canne a peche) : lancer 1,5, gravite 0,04 puis trainee 0,92/0,5, accroche par un coup a 0 degat (recul et invulnerabilite), jamais de traction d'un joueur, flotteur retire si la canne n'est plus tenue | branche `gaspezia-patch/pvp18-rod` | aucune (propre au fork) | PR Gaspezia/pumpkin #39 | 2026-11-21 |
 | 36 | Combat PvP 1.8, lot 3 (L6, projectiles) : depart a l'oeil avec decalage lateral 0,16, imprecision gaussienne 0,0075, ordre deplacement-trainee-gravite des objets lances, fleche dans l'eau, marge de collision 0,3, tireur touchable apres 5 ticks, Frappe sans resistance, potion jetable | branche `gaspezia-patch/pvp18-projectiles` | aucune (propre au fork) | PR Gaspezia/pumpkin #38 | 2026-11-21 |
 | 18 | `hide-player` masque reellement le joueur cote client (destruction de l'entite, plus de spawn tant qu'il est cache, retrait de la tab list) ; `show-player` restaure | branche `gaspezia-patch/hide-player` | aucune (proposable) | PR Gaspezia/pumpkin (lot 3 du 2026-11-20) | 2026-11-20 |
@@ -812,6 +813,18 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - Un plugin qui relit sa regle ne voit rien : la lecture passe par la meme conversion.
 - Les autres listes converties par position ont ete comparees le 2026-12-26 et concordent, sauf `EntityStatus` : `send_entity_status` convertit une position en discriminant non contigu (faux aussi en 26.3). Aucun de nos modes ne l'appelle ; non corrige.
 - Test : `wit_game_rules_keep_their_name`.
+
+### Patch 97 : entite cachee par defaut
+
+- Sans lui, un plugin ne pouvait que cacher apres l'apparition : le paquet d'apparition partait, et un joueur reconnecte voyait tout.
+- Le drapeau est pose avant l'ajout au suivi et ecrit dans le NBT de l'entite (`gaspezia:HiddenByDefault`) : il survit au dechargement du chunk et n'est jamais retire a la lecture.
+- La liste des entites montrees est portee par le `Player`, ne retient que des entites cachees par defaut et deja suivies, et les oublie a leur retrait definitif et quand le joueur quitte un monde ou le serveur. Il faut alors lui remontrer. Une conversion ou une division de mob recopie le drapeau, et la nouvelle entite est a remontrer.
+- Filtres, destinataire par destinataire : suivi (`broadcast_to_player`), liste des passagers (rien n est envoye a qui ne voit pas le passager qui change), teleportation, metadonnees et drapeaux Bedrock, attributs, effets, bras, coup critique ou enchante, degats (l attaquant cache est retire), fissures de bloc, laisse, ramassage, vitesse des projectiles, sons de `Entity::play_sound`, `play_entity_sound` et `make_sound`, et cote plugin `play-entity-sound`, `send-equipment-change`, `send-entity-status` et la camera.
+- Non couvert : metadonnees qui nomment une autre entite (cible d un laser, entite accrochee par un hamecon, fusee attachee), sons de position joues ailleurs (`world.play_sound` dans le code d un mob), particules (dont la vibration qui vise une entite), equipes et scores (ils nomment une entite par son UUID ou son pseudo), proprietaire d un projectile dans son paquet d apparition, barre de boss, paquets qu un plugin construit et envoie lui-meme (`send-packet`), camera posee par `/spectate` ou ecran de monture, pont Bedrock (aucun essai). A cacher des entites silencieuses et inertes (displays, porteuses).
+- Compatibilite : ajout seul dans le WIT, les plugins deja compiles se chargent.
+- Fichiers : `entity/mod.rs`, `entity/player.rs`, `entity/living.rs`, `world/mod.rs`, `world/entity_tracker.rs`, `pumpkin-wasm-host` (`player.rs`, `world.rs`), WIT v0.2.
+- Tests : `cargo test -p pumpkin-core --lib hidden_by_default` (paquets lus chez de vrais clients Java en memoire, tout paquet non classe fait echouer) et `cargo test -p pumpkin-wasm-host hidden_spawn`.
+- Proposable upstream : oui.
 
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 
