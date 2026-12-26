@@ -334,6 +334,14 @@ pub fn send_attribute_updates_for_living(
     }
 
     let world = living.entity.world.load();
+    // Hidden by default: only its viewers, over Java.
+    if living.entity.hidden_by_default.load(Ordering::Relaxed) {
+        if !je_properties.is_empty() {
+            let je_packet = JePacket::new(living.entity.entity_id.into(), je_properties);
+            world.send_to_tracking_players(&living.entity, &je_packet);
+        }
+        return;
+    }
     match (!je_properties.is_empty(), !be_attributes.is_empty()) {
         (false, false) => {}
         (true, false) => {

@@ -748,7 +748,28 @@ impl TrackedEntity {
         effective_range
     }
 
+    pub(crate) fn for_each_viewer_and_self(&self, mut send: impl FnMut(&Player)) {
+        for viewer in self
+            .seen_by
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+        {
+            send(&viewer.player);
+        }
+        if let Some(player) = self.entity.get_player() {
+            send(player);
+        }
+    }
+
+    pub(crate) fn entity(&self) -> &Entity {
+        self.entity.get_entity()
+    }
+
     fn broadcast_to_player(&self, player: &Player) -> bool {
+        if !player.can_see_entity(self.entity.get_entity()) {
+            return false;
+        }
         let target = self
             .entity
             .get_player()
@@ -1195,6 +1216,19 @@ impl TrackedEntity {
         }
 
         let entity = self.entity.get_entity();
+        if let Some(holder) = entity.get_leash_holder()
+            && holder.get_entity().hidden_by_default.load(Relaxed)
+            && viewer.player.can_see_entity(holder.get_entity())
+            && let ClientPlatform::Java(client) = viewer.player.client.as_ref()
+            && let Ok(data) =
+                client.serialize_packet(&pumpkin_protocol::java::client::play::CSetEntityLink::new(
+                    entity.entity_id,
+                    holder.get_entity().entity_id,
+                    true,
+                ))
+        {
+            self.enqueue_java_pairing(client, viewer, data, None);
+        }
         self.send_pairing_passengers(viewer, entity);
         let vehicle = entity
             .vehicle
@@ -1233,8 +1267,12 @@ impl TrackedEntity {
                 let Ok(passengers) = vehicle.passengers.try_lock() else {
                     return;
                 };
+                if !viewer.player.can_see_entity(vehicle) {
+                    return;
+                }
                 let ids: Vec<_> = passengers
                     .iter()
+                    .filter(|p| viewer.player.can_see_entity(p.get_entity()))
                     .map(|p| VarInt(p.get_entity().entity_id))
                     .collect();
                 if !ids.is_empty()
@@ -1246,7 +1284,10 @@ impl TrackedEntity {
                 }
             }
             ClientPlatform::Bedrock(client) => {
-                for link in vehicle.bedrock_actor_links() {
+                if !viewer.player.can_see_entity(vehicle) {
+                    return;
+                }
+                for link in vehicle.bedrock_actor_links(Some(&viewer.player)) {
                     let rider = link.rider_unique_id.0;
                     if rider_side && rider != i64::from(self.entity_id) {
                         continue;
@@ -3019,6 +3060,594 @@ mod tests {
                 equipment, keep_alive, spawn, equipment, status, removal
             ]
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod hidden_by_default_tests {
+    use super::*;
+    use crate::{
+        entity::ai::test_support::{
+            java_sound_recipient, read_java_packets_through_marker, server,
+        },
+        server::Server,
+    };
+    use pumpkin_data::{
+        data_component_impl::EquipmentSlot, dimension::Dimension, item::Item,
+        item_stack::ItemStack, sound::Sound,
+    };
+    use pumpkin_protocol::{
+        RawPacket,
+        java::{
+            client::play::{CKeepAlive, CSoundEffect, CSpawnEntity},
+            packet_decoder::TCPNetworkDecoder,
+        },
+        ser::NetworkReadExt,
+    };
+    use pumpkin_util::math::position::BlockPos;
+    use tokio::io::{BufReader, DuplexStream};
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    struct Client {
+        player: Arc<Player>,
+        decoder: TCPNetworkDecoder<BufReader<DuplexStream>>,
+    }
+
+    impl Client {
+        /// A player whose client holds the chunk of `at`, paired like a join does.
+        fn join(
+            server: &Arc<Server>,
+            world: &Arc<World>,
+            name: &str,
+            at: Vector3<f64>,
+        ) -> TestResult<Self> {
+            let (player, peer) = java_sound_recipient(server, world, name)?;
+            player.get_entity().set_pos(at);
+            Self::load_chunk(&player, at);
+            world
+                .entity_tracker
+                .pair_new_player_with_tracked_entities(&player, world);
+            Ok(Self {
+                player,
+                decoder: TCPNetworkDecoder::new(BufReader::new(peer)),
+            })
+        }
+
+        fn load_chunk(player: &Player, at: Vector3<f64>) {
+            let chunk = BlockPos::floored_v(at).chunk_position();
+            player.watched_section.store(Cylindrical::new(
+                chunk,
+                std::num::NonZero::<u8>::new(8).unwrap_or(std::num::NonZero::<u8>::MIN),
+            ));
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .mark_sent_out_of_band(chunk);
+        }
+
+        async fn received(&mut self) -> TestResult<Vec<RawPacket>> {
+            let client = self.player.client.java().ok_or("Expected a Java client")?;
+            let marker = client.serialize_packet(&CKeepAlive::new(99))?;
+            if !client.try_enqueue_packet_data_unobserved(marker) {
+                return Err("Could not queue the packet marker".into());
+            }
+            read_java_packets_through_marker(&mut self.decoder, CURRENT_MC_VERSION, 99).await
+        }
+    }
+
+    /// The entity ids a packet names. A packet nobody classified fails the test.
+    fn named(packet: &RawPacket) -> Vec<i32> {
+        use pumpkin_data::packet::clientbound::play;
+        use pumpkin_protocol::java::client::play::{
+            CDamageEvent, CEntityAnimation, CHurtAnimation, CProjectilePower, CRemoveMobEffect,
+            CSetEntityLink, CSwingArm, CTakeItemEntity, CUpdateMobEffect,
+        };
+
+        let v = CURRENT_MC_VERSION;
+        let mut payload = packet.payload.as_ref();
+        let read = |payload: &mut &[u8]| payload.get_var_int().map_or(-1, |id| id.0);
+        let mut ids = Vec::new();
+        if packet.id == CSetPassengers::to_id(v) {
+            ids.push(read(&mut payload));
+            for _ in 0..read(&mut payload) {
+                ids.push(read(&mut payload));
+            }
+        } else if packet.id == CRemoveEntities::to_id(v) {
+            for _ in 0..read(&mut payload) {
+                ids.push(read(&mut payload));
+            }
+        } else if packet.id == CTakeItemEntity::to_id(v) {
+            ids.extend([read(&mut payload), read(&mut payload)]);
+        } else if packet.id == CDamageEvent::to_id(v) {
+            ids.push(read(&mut payload));
+            let _source_type = read(&mut payload);
+            // Sent off by one, 0 for none.
+            ids.extend([read(&mut payload) - 1, read(&mut payload) - 1]);
+        } else if packet.id == CSetEntityLink::to_id(v) || packet.id == play::ENTITY_EVENT.0 {
+            let int = |at: usize| {
+                payload
+                    .get(at..at + 4)
+                    .and_then(|bytes| bytes.try_into().ok())
+                    .map(i32::from_be_bytes)
+            };
+            ids.extend(int(0));
+            if packet.id == CSetEntityLink::to_id(v) {
+                ids.extend(int(4));
+            }
+        } else if [
+            CSpawnEntity::to_id(v),
+            CSetEntityMetadata::to_id(v),
+            CSetEquipment::to_id(v),
+            CUpdateAttributes::to_id(v),
+            CEntityPositionSync::to_id(v),
+            CUpdateEntityPos::to_id(v),
+            CUpdateEntityPosRot::to_id(v),
+            CUpdateEntityRot::to_id(v),
+            CHeadRot::to_id(v),
+            CEntityVelocity::to_id(v),
+            CProjectilePower::to_id(v),
+            CSwingArm::to_id(v),
+            CEntityAnimation::to_id(v),
+            CHurtAnimation::to_id(v),
+            CUpdateMobEffect::to_id(v),
+            CRemoveMobEffect::to_id(v),
+        ]
+        .contains(&packet.id)
+        {
+            ids.push(read(&mut payload));
+        } else {
+            let no_entity = [
+                CSoundEffect::to_id(v),
+                play::BUNDLE_DELIMITER.0,
+                play::LEVEL_PARTICLES.0,
+            ];
+            assert!(
+                no_entity.contains(&packet.id),
+                "unclassified packet {:#x}",
+                packet.id
+            );
+        }
+        ids
+    }
+
+    fn names(packets: &[RawPacket], entity: &dyn EntityBase) -> bool {
+        let id = entity.get_entity().entity_id;
+        packets.iter().any(|packet| named(packet).contains(&id))
+    }
+
+    fn spawns(packets: &[RawPacket], entity: &dyn EntityBase) -> bool {
+        packets.iter().any(|packet| {
+            packet.id == CSpawnEntity::to_id(CURRENT_MC_VERSION)
+                && named(packet).contains(&entity.get_entity().entity_id)
+        })
+    }
+
+    fn has_sound(packets: &[RawPacket]) -> bool {
+        packets
+            .iter()
+            .any(|packet| packet.id == CSoundEffect::to_id(CURRENT_MC_VERSION))
+    }
+
+    const AT: Vector3<f64> = Vector3::new(8.5, 80.0, 8.5);
+
+    fn create(
+        world: &Arc<World>,
+        entity_type: &'static EntityType,
+        hidden: bool,
+    ) -> Arc<dyn EntityBase> {
+        let entity = crate::entity::r#type::from_type(entity_type, AT, world, Uuid::new_v4());
+        entity.get_entity().hidden_by_default.store(hidden, Relaxed);
+        entity
+    }
+
+    fn show(client: &Client, entity: &dyn EntityBase) {
+        let entity = entity.get_entity();
+        client
+            .player
+            .show_entity(entity.entity_id, entity.entity_uuid);
+    }
+
+    fn hide(client: &Client, entity: &dyn EntityBase) {
+        let entity = entity.get_entity();
+        client
+            .player
+            .hide_entity(entity.entity_id, entity.entity_uuid);
+    }
+
+    /// Metadata, movement, teleport, equipment and sound, as the game sends them.
+    fn stir(world: &Arc<World>, entity: &Arc<dyn EntityBase>, step: f64) -> TestResult {
+        let base = entity.get_entity();
+        let tracked = world
+            .entity_tracker
+            .get_tracked_entity(base.entity_id)
+            .ok_or("Expected a tracker")?;
+        base.set_glowing(step % 2.0 < 1.0);
+        base.set_pos(AT.add_raw(step * 0.25, 0.0, 0.0));
+        tracked.send_changes(world);
+        base.teleport(AT.add_raw(0.0, step, 0.0), None, None, world);
+        base.play_sound(Sound::EntityZombieAmbient);
+        if let Some(living) = entity.get_living_entity() {
+            living.swing_hand();
+            living.swing_off_hand();
+            living.make_sound(
+                Sound::EntityZombieAmbient,
+                pumpkin_data::sound::SoundCategory::Hostile,
+                1.0,
+                1.0,
+            );
+        }
+        if let Some(living) = entity.get_living_entity() {
+            let item: &'static Item = if step % 2.0 < 1.0 {
+                &Item::IRON_SWORD
+            } else {
+                &Item::STICK
+            };
+            living.send_equipment_changes(&[(EquipmentSlot::MAIN_HAND, ItemStack::new(1, item))]);
+            living.add_effect(pumpkin_data::potion::Effect {
+                effect_type: &pumpkin_data::effect::StatusEffect::SPEED,
+                duration: 200,
+                amplifier: step as u8,
+                ambient: false,
+                show_particles: true,
+                show_icon: true,
+                blend: false,
+            });
+        }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hidden_entity_reaches_only_the_players_it_is_shown_to() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mut shown = Client::join(&server, &world, "Shown", AT)?;
+        let mut other = Client::join(&server, &world, "Other", AT)?;
+        let mob = create(&world, &EntityType::ZOMBIE, true);
+        let witness = create(&world, &EntityType::ZOMBIE, false);
+        assert!(world.spawn_entity(mob.clone()));
+        stir(&world, &mob, 1.0)?;
+        for client in [&mut shown, &mut other] {
+            let packets = client.received().await?;
+            assert!(!names(&packets, mob.as_ref()));
+            assert!(!has_sound(&packets));
+        }
+        assert!(world.spawn_entity(witness.clone()));
+        stir(&world, &witness, 1.0)?;
+        for client in [&mut shown, &mut other] {
+            assert!(names(&client.received().await?, witness.as_ref()));
+        }
+
+        show(&shown, mob.as_ref());
+        assert!(spawns(&shown.received().await?, mob.as_ref()));
+        stir(&world, &mob, 2.0)?;
+        let packets = shown.received().await?;
+        assert!(names(&packets, mob.as_ref()));
+        assert!(has_sound(&packets));
+        let packets = other.received().await?;
+        assert_eq!(
+            packets
+                .iter()
+                .filter(|p| named(p).contains(&mob.get_entity().entity_id))
+                .map(|p| p.id)
+                .collect::<Vec<_>>(),
+            Vec::<i32>::new()
+        );
+        assert!(!has_sound(&packets));
+
+        let mut newcomer = Client::join(&server, &world, "Newcomer", AT)?;
+        stir(&world, &mob, 3.0)?;
+        let packets = newcomer.received().await?;
+        assert!(!names(&packets, mob.as_ref()));
+        assert!(!has_sound(&packets));
+
+        hide(&shown, mob.as_ref());
+        let packets = shown.received().await?;
+        assert!(packets.iter().any(|p| {
+            p.id == CRemoveEntities::to_id(CURRENT_MC_VERSION)
+                && named(p).contains(&mob.get_entity().entity_id)
+        }));
+        stir(&world, &mob, 4.0)?;
+        let packets = shown.received().await?;
+        assert!(!names(&packets, mob.as_ref()));
+        assert!(!has_sound(&packets));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn leaving_the_world_forgets_what_was_shown() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mut client = Client::join(&server, &world, "Traveller", AT)?;
+        let mob = create(&world, &EntityType::ZOMBIE, true);
+        assert!(world.spawn_entity(mob.clone()));
+        show(&client, mob.as_ref());
+        assert!(spawns(&client.received().await?, mob.as_ref()));
+
+        assert!(world.remove_player(&client.player, false).await.is_some());
+        world.add_player(&client.player)?;
+        Client::load_chunk(&client.player, AT);
+        client.received().await?;
+        world
+            .entity_tracker
+            .pair_new_player_with_tracked_entities(&client.player, &world);
+        stir(&world, &mob, 1.0)?;
+        assert!(!names(&client.received().await?, mob.as_ref()));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_saved_hidden_entity_is_still_hidden_once_loaded() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mut client = Client::join(&server, &world, "Watcher", AT)?;
+        let mob = create(&world, &EntityType::ZOMBIE, true);
+        assert!(world.spawn_entity(mob.clone()));
+        let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+        mob.write_nbt(&mut nbt);
+        world.remove_entity(mob.as_ref());
+
+        let loaded = crate::entity::r#type::load_entity(&EntityType::ZOMBIE, AT, &nbt, &world);
+        assert!(world.add_entity_silent(loaded.clone()));
+        stir(&world, &loaded, 1.0)?;
+        let packets = client.received().await?;
+        assert!(!names(&packets, loaded.as_ref()));
+        show(&client, loaded.as_ref());
+        assert!(spawns(&client.received().await?, loaded.as_ref()));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    fn mount(vehicle: &Arc<dyn EntityBase>, rider: &Arc<dyn EntityBase>) {
+        assert!(
+            vehicle
+                .get_entity()
+                .add_passenger_for_plugin(vehicle.clone(), rider.clone())
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hidden_passenger_is_left_out_of_the_passenger_list() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mut shown = Client::join(&server, &world, "Shown", AT)?;
+        let mut other = Client::join(&server, &world, "Other", AT)?;
+        let carrier = create(&world, &EntityType::PIG, false);
+        let hidden = create(&world, &EntityType::CHICKEN, true);
+        let plain = create(&world, &EntityType::CHICKEN, false);
+        for entity in [&carrier, &hidden, &plain] {
+            assert!(world.spawn_entity(entity.clone()));
+        }
+        show(&shown, hidden.as_ref());
+        shown.received().await?;
+        other.received().await?;
+
+        let lists = |packets: &[RawPacket]| {
+            packets
+                .iter()
+                .filter(|p| p.id == CSetPassengers::to_id(CURRENT_MC_VERSION))
+                .map(named)
+                .collect::<Vec<_>>()
+        };
+        let id = |e: &Arc<dyn EntityBase>| e.get_entity().entity_id;
+        mount(&carrier, &hidden);
+        assert_eq!(
+            lists(&shown.received().await?),
+            vec![vec![id(&carrier), id(&hidden)]]
+        );
+        let packets = other.received().await?;
+        assert_eq!(lists(&packets), Vec::<Vec<i32>>::new());
+        assert!(!names(&packets, hidden.as_ref()));
+        mount(&carrier, &plain);
+        assert_eq!(
+            lists(&shown.received().await?),
+            vec![vec![id(&carrier), id(&hidden), id(&plain)]]
+        );
+        let packets = other.received().await?;
+        assert!(!names(&packets, hidden.as_ref()));
+        assert_eq!(lists(&packets), vec![vec![id(&carrier), id(&plain)]]);
+
+        // Pairing path.
+        let mut newcomer = Client::join(&server, &world, "Newcomer", AT)?;
+        let packets = newcomer.received().await?;
+        assert!(!names(&packets, hidden.as_ref()));
+        assert!(!lists(&packets).is_empty());
+        assert!(
+            lists(&packets)
+                .iter()
+                .all(|list| *list == vec![id(&carrier), id(&plain)])
+        );
+
+        // Dismount paths.
+        assert!(carrier.get_entity().remove_passenger(id(&plain)));
+        assert_eq!(lists(&other.received().await?), vec![vec![id(&carrier)]]);
+        carrier
+            .get_entity()
+            .remove_passenger_on_disconnect(id(&hidden));
+        let packets = other.received().await?;
+        assert_eq!(lists(&packets), Vec::<Vec<i32>>::new());
+        assert!(!names(&packets, carrier.as_ref()));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hidden_vehicle_is_never_named_by_its_passenger_list() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mut other = Client::join(&server, &world, "Other", AT)?;
+        let carrier = create(&world, &EntityType::PIG, true);
+        let hidden = create(&world, &EntityType::CHICKEN, true);
+        let plain = create(&world, &EntityType::CHICKEN, false);
+        for entity in [&carrier, &hidden, &plain] {
+            assert!(world.spawn_entity(entity.clone()));
+        }
+        mount(&carrier, &hidden);
+        mount(&carrier, &plain);
+        let mut newcomer = Client::join(&server, &world, "Newcomer", AT)?;
+        for client in [&mut other, &mut newcomer] {
+            let packets = client.received().await?;
+            assert!(!names(&packets, carrier.as_ref()));
+            assert!(!names(&packets, hidden.as_ref()));
+        }
+        assert!(
+            carrier
+                .get_entity()
+                .remove_passenger(plain.get_entity().entity_id)
+        );
+        assert!(!names(&other.received().await?, carrier.as_ref()));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hit_on_a_hidden_entity_is_not_announced() -> TestResult {
+        use pumpkin_protocol::java::client::play::CEntityAnimation;
+
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        for legacy in [false, true] {
+            server.set_combat_mode(if legacy {
+                pumpkin_config::CombatMode::Legacy1_8
+            } else {
+                pumpkin_config::CombatMode::Modern
+            });
+            let mut attacker = Client::join(&server, &world, "Attacker", AT)?;
+            let mut other = Client::join(&server, &world, "Other", AT)?;
+            let mob = create(&world, &EntityType::ZOMBIE, true);
+            assert!(world.spawn_entity(mob.clone()));
+            show(&attacker, mob.as_ref());
+            attacker.received().await?;
+
+            let body = attacker.player.get_entity();
+            body.on_ground.store(false, Relaxed);
+            attacker
+                .player
+                .living_entity
+                .entity
+                .fall_distance
+                .store(1.0);
+            attacker.player.last_attacked_ticks.store(100, Relaxed);
+            attacker.player.attack(&mob);
+
+            let packets = attacker.received().await?;
+            assert!(
+                packets
+                    .iter()
+                    .any(|p| p.id == CEntityAnimation::to_id(CURRENT_MC_VERSION)),
+                "legacy: {legacy}"
+            );
+            let packets = other.received().await?;
+            assert!(!names(&packets, mob.as_ref()), "legacy: {legacy}");
+        }
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn damage_does_not_name_a_hidden_attacker() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mut shown = Client::join(&server, &world, "Shown", AT)?;
+        let mut other = Client::join(&server, &world, "Other", AT)?;
+        let attacker = create(&world, &EntityType::ZOMBIE, true);
+        let victim = create(&world, &EntityType::ZOMBIE, false);
+        assert!(world.spawn_entity(attacker.clone()));
+        assert!(world.spawn_entity(victim.clone()));
+        show(&shown, attacker.as_ref());
+        shown.received().await?;
+        other.received().await?;
+
+        assert!(victim.damage_with_context(
+            victim.as_ref(),
+            1.0,
+            pumpkin_data::damage::DamageType::MOB_ATTACK,
+            None,
+            Some(attacker.as_ref()),
+            Some(attacker.as_ref()),
+        ));
+        assert!(names(&shown.received().await?, attacker.as_ref()));
+        let packets = other.received().await?;
+        assert!(names(&packets, victim.as_ref()));
+        assert!(!names(&packets, attacker.as_ref()));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_change_of_world_forgets_what_was_shown() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let arena = server.create_world("arena".into(), world.dimension.clone());
+        let chunk = BlockPos::floored_v(AT).chunk_position();
+        for level in [&world.level, &arena.level] {
+            level.loaded_chunks.insert(
+                chunk,
+                pumpkin_world::chunk::ChunkData::empty_sync(chunk.x, chunk.y),
+            );
+        }
+        let mut client = Client::join(&server, &world, "Traveller", AT)?;
+        let mut config = (**client.player.config.load()).clone();
+        config.view_distance = std::num::NonZero::<u8>::MIN;
+        client.player.config.store(Arc::new(config));
+        let mob = create(&world, &EntityType::ZOMBIE, true);
+        assert!(world.spawn_entity(mob.clone()));
+        show(&client, mob.as_ref());
+        assert!(spawns(&client.received().await?, mob.as_ref()));
+        assert!(client.player.can_see_entity(mob.get_entity()));
+
+        for destination in [&arena, &world] {
+            client
+                .player
+                .clone()
+                .teleport_world(destination.clone(), AT, None, None)
+                .await;
+            assert!(Arc::ptr_eq(&client.player.world(), destination));
+        }
+        assert!(!client.player.can_see_entity(mob.get_entity()));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_live_hidden_entities_are_remembered_as_shown() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let client = Client::join(&server, &world, "Viewer", AT)?;
+        let remembered = || {
+            client
+                .player
+                .shown_entities
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len()
+        };
+        let plain = create(&world, &EntityType::ZOMBIE, false);
+        let hidden = create(&world, &EntityType::ZOMBIE, true);
+        assert!(world.spawn_entity(plain.clone()));
+        assert!(world.spawn_entity(hidden.clone()));
+        show(&client, plain.as_ref());
+        assert_eq!(remembered(), 0);
+        show(&client, hidden.as_ref());
+        assert_eq!(remembered(), 1);
+        world.remove_entity(hidden.as_ref());
+        assert_eq!(remembered(), 0);
+        show(&client, hidden.as_ref());
+        assert_eq!(remembered(), 0);
+        server.shutdown().await;
         Ok(())
     }
 }

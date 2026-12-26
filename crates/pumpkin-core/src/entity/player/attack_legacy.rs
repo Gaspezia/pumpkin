@@ -170,10 +170,10 @@ impl Player {
         }
 
         if critical {
-            Self::broadcast_hit_animation(&world, victim_entity.entity_id, true);
+            Self::broadcast_hit_animation(&world, victim_entity, true);
         }
         if enchantment_damage > 0.0 {
-            Self::broadcast_hit_animation(&world, victim_entity.entity_id, false);
+            Self::broadcast_hit_animation(&world, victim_entity, false);
         }
 
         self.living_entity.set_last_hurt_mob(victim.as_ref());
@@ -280,7 +280,12 @@ impl Player {
     }
 
     /// Critical (`physical`) or enchanted (magic) hit animation, for Java and Bedrock.
-    fn broadcast_hit_animation(world: &crate::world::World, entity_id: i32, physical: bool) {
+    fn broadcast_hit_animation(
+        world: &crate::world::World,
+        victim: &crate::entity::Entity,
+        physical: bool,
+    ) {
+        let entity_id = victim.entity_id;
         let (java, bedrock_action) = if physical {
             (
                 Animation::CriticalEffect,
@@ -300,6 +305,6 @@ impl Player {
             swing_source: None,
             hand: 0,
         };
-        world.broadcast_editioned(&java_packet, &bedrock_packet);
+        world.broadcast_editioned_shown(&[victim], &java_packet, &bedrock_packet);
     }
 }

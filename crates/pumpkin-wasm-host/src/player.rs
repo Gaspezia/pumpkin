@@ -1389,7 +1389,9 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         let entity = entity.map(|r| self.take(r)).transpose()?;
         let player = self.get(&player)?;
         if let Some(target) = entity {
-            player.set_camera_entity_id(target.get_entity().entity_id);
+            if player.can_see_entity(target.get_entity()) {
+                player.set_camera_entity_id(target.get_entity().entity_id);
+            }
         } else {
             player.reset_camera();
         }
@@ -1402,7 +1404,9 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         entity_id: u32,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
-        player.set_camera_entity_id(entity_id as i32);
+        if player.can_see_entity_id(entity_id as i32) {
+            player.set_camera_entity_id(entity_id as i32);
+        }
         Ok(())
     }
 
@@ -3075,7 +3079,9 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         let player = self.get(&player)?;
         let sound_data = super::world::from_wit_sound(sound)?;
         let internal_category = super::world::from_wit_sound_category(category);
-        if let Some(client) = player.client.java() {
+        if player.can_see_entity_id(entity_id)
+            && let Some(client) = player.client.java()
+        {
             let packet = pumpkin_protocol::java::client::play::CEntitySoundEffect::new(
                 pumpkin_protocol::IdOr::Id(sound_data as u16),
                 internal_category,
@@ -3290,6 +3296,9 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
             pumpkin_data::item_stack::ItemStack::EMPTY.clone()
         };
         let player = accessor.get_res(&player)?;
+        if !player.can_see_entity_id(entity_id as i32) {
+            return Ok(());
+        }
         let slot = crate::living_entity::from_wit_equipment_slot(slot);
         let equipment = vec![(
             slot.discriminant(),
@@ -4258,7 +4267,9 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
             entity_id,
             internal_status as u8 as i8,
         );
-        player.try_send_client_packet(&packet);
+        if player.can_see_entity_id(entity_id) {
+            player.try_send_client_packet(&packet);
+        }
         Ok(())
     }
 

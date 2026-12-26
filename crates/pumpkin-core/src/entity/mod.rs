@@ -138,6 +138,8 @@ struct SavedLeashHolder {
 
 const LEASH_RESTORE_TIMEOUT: i32 = 100;
 
+const HIDDEN_BY_DEFAULT_NBT: &str = "gaspezia:HiddenByDefault";
+
 /// The maximum number of scoreboard tags an entity can carry, matching Vanilla.
 pub const MAX_SCOREBOARD_TAGS: usize = 1024;
 
@@ -1019,7 +1021,12 @@ pub trait EntityBase: Send + Sync + std::any::Any {
     /// Vanilla `Entity.playSound`: at the entity, in its sound source, unless it is silent.
     fn play_entity_sound(&self, sound: Sound, volume: f32, pitch: f32) {
         let entity = self.get_entity();
-        if !entity.is_silent() {
+        if entity.is_silent() {
+            return;
+        }
+        if entity.hidden_by_default.load(Relaxed) {
+            entity.play_sound_to_shown(sound, self.sound_source(), volume, pitch);
+        } else {
             entity.world.load().play_sound_fine(
                 sound,
                 self.sound_source(),
@@ -1185,7 +1192,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
             synced_properties: self
                 .get_mob()
                 .map_or_else(PropertySyncData::default, mob::Mob::mob_bedrock_properties),
-            actor_links: entity.bedrock_actor_links(),
+            actor_links: entity.bedrock_actor_links(None),
             passenger_of_block: None,
         };
         if let Ok(data) = client.serialize_packet(&packet) {
@@ -1208,8 +1215,10 @@ pub trait EntityBase: Send + Sync + std::any::Any {
                 send(meta_data);
             }
         }
+        // The viewer is not known here: the tracker links a hidden holder.
         let holder = entity
             .get_leash_holder()
+            .filter(|holder| !holder.get_entity().hidden_by_default.load(Relaxed))
             .map(|holder| holder.get_entity().entity_id);
         if let Some(holder_id) = holder {
             let link_packet = pumpkin_protocol::java::client::play::CSetEntityLink::new(
@@ -2000,6 +2009,8 @@ pub struct Entity {
     pub custom_name_visible: AtomicBool,
     pub blocks_building: bool,
     pub silent: AtomicBool,
+    /// Named to no client until `Player::show_entity`. Saved with the entity.
+    pub hidden_by_default: AtomicBool,
     pub air_supply: AtomicI32,
     pub has_no_gravity: AtomicBool,
     /// Scoreboard tags attached to this entity, managed with `/tag`.
@@ -2366,6 +2377,7 @@ impl Entity {
             custom_name_visible: AtomicBool::new(false),
             blocks_building: false,
             silent: AtomicBool::new(false),
+            hidden_by_default: AtomicBool::new(false),
             air_supply: AtomicI32::new(breath::MAX_AIR),
             has_no_gravity: AtomicBool::new(false),
             scoreboard_tags: std::sync::Mutex::new(HashSet::new()),
@@ -2509,13 +2521,22 @@ impl Entity {
     }
 
     #[must_use]
-    pub fn bedrock_actor_links(&self) -> Vec<pumpkin_protocol::bedrock::client::common::ActorLink> {
+    pub fn bedrock_actor_links(
+        &self,
+        viewer: Option<&Player>,
+    ) -> Vec<pumpkin_protocol::bedrock::client::common::ActorLink> {
         let Ok(passengers) = self.passengers.try_lock() else {
             return Vec::new();
         };
         passengers
             .iter()
             .enumerate()
+            .filter(|(_, p)| {
+                viewer.map_or_else(
+                    || !p.get_entity().hidden_by_default.load(Relaxed),
+                    |viewer| viewer.can_see_entity(p.get_entity()),
+                )
+            })
             .map(
                 |(idx, p)| pumpkin_protocol::bedrock::client::common::ActorLink {
                     ridden_unique_id: VarLong(i64::from(self.entity_id)),
@@ -5098,6 +5119,8 @@ impl Entity {
         };
         if self.entity_type == &EntityType::WARDEN {
             self.send_bedrock_actor_data(&packet.actor_data);
+        } else if self.hidden_by_default.load(Relaxed) {
+            world.send_to_tracking_players_bedrock(self, &packet);
         } else {
             world.broadcast_to_chunk_bedrock(chunk_pos, &packet);
         }
@@ -5105,9 +5128,92 @@ impl Entity {
 
     /// Plays sound at this entity's position with the entity's sound category
     pub fn play_sound(&self, sound: Sound) {
+        if self.hidden_by_default.load(Relaxed) {
+            self.play_sound_to_shown(sound, SoundCategory::Neutral, 1.0, 1.0);
+            return;
+        }
         self.world
             .load()
             .play_sound(sound, SoundCategory::Neutral, &self.pos.load());
+    }
+
+    pub(crate) fn play_sound_to_shown(
+        &self,
+        sound: Sound,
+        category: SoundCategory,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let packet = pumpkin_protocol::java::client::play::CSoundEffect::new(
+            pumpkin_protocol::IdOr::Id(sound as u16),
+            category,
+            &self.pos.load(),
+            volume,
+            pitch,
+            rand::random(),
+        );
+        self.world.load().send_to_tracking_players(self, &packet);
+    }
+
+    /// Sends this vehicle's passenger list by chunk, naming to each player only what it may
+    /// see. `changed` is the rider `be_link` is about.
+    fn broadcast_passengers(
+        &self,
+        riders: &[Arc<dyn EntityBase>],
+        changed: Option<&Self>,
+        be_link: Option<&pumpkin_protocol::bedrock::client::CSetActorLink>,
+        except: &[uuid::Uuid],
+    ) {
+        let world = self.world.load();
+        let chunk_pos = self.chunk_pos.load();
+        let hidden = |e: &Self| e.hidden_by_default.load(Relaxed);
+        if !hidden(self)
+            && !changed.is_some_and(hidden)
+            && !riders.iter().any(|p| hidden(p.get_entity()))
+        {
+            let ids: Vec<_> = riders
+                .iter()
+                .map(|p| VarInt(p.get_entity().entity_id))
+                .collect();
+            let packet = CSetPassengers::new(VarInt(self.entity_id), &ids);
+            if let Some(be_link) = be_link {
+                world.broadcast_to_chunk_except_editioned(chunk_pos, except, &packet, be_link);
+            } else {
+                world.broadcast_to_chunk_except(chunk_pos, except, &packet);
+            }
+            return;
+        }
+        for player in world.players.load().iter() {
+            if except.contains(&player.get_entity().entity_uuid)
+                || !player
+                    .watched_section
+                    .load()
+                    .is_within_distance(chunk_pos.x, chunk_pos.y)
+                || !player.can_see_entity(self)
+                // A list that tells nothing new would still point at the vehicle.
+                || changed.is_some_and(|e| !player.can_see_entity(e))
+                || (changed.is_none()
+                    && !riders.is_empty()
+                    && !riders.iter().any(|p| player.can_see_entity(p.get_entity())))
+            {
+                continue;
+            }
+            let ids = Self::passenger_ids_for(riders, player);
+            let packet = CSetPassengers::new(VarInt(self.entity_id), &ids);
+            if let Some(be_link) = be_link {
+                player.try_enqueue_packet_editioned(&packet, be_link);
+            } else {
+                player.try_send_client_packet(&packet);
+            }
+        }
+    }
+
+    fn passenger_ids_for(riders: &[Arc<dyn EntityBase>], player: &Player) -> Vec<VarInt> {
+        riders
+            .iter()
+            .filter(|p| player.can_see_entity(p.get_entity()))
+            .map(|p| VarInt(p.get_entity().entity_id))
+            .collect()
     }
 
     pub fn set_synced_data<T: MetadataSerializer + Clone + Send + Sync + 'static>(
@@ -5172,10 +5278,11 @@ impl Entity {
         let chunk_pos = self.chunk_pos.load();
         let mut bedrock_recipients = Vec::new();
         for player in players.iter() {
-            if player
-                .watched_section
-                .load()
-                .is_within_distance(chunk_pos.x, chunk_pos.y)
+            if player.can_see_entity(self)
+                && player
+                    .watched_section
+                    .load()
+                    .is_within_distance(chunk_pos.x, chunk_pos.y)
                 && let ClientPlatform::Bedrock(client) = player.client.as_ref()
             {
                 bedrock_recipients.push(client);
@@ -5218,10 +5325,11 @@ impl Entity {
                 packet,
                 players.iter().filter(|player| {
                     player.entity_id() == self.entity_id
-                        || player
-                            .watched_section
-                            .load()
-                            .is_within_distance(chunk_pos.x, chunk_pos.y)
+                        || (player.can_see_entity(self)
+                            && player
+                                .watched_section
+                                .load()
+                                .is_within_distance(chunk_pos.x, chunk_pos.y))
                 }),
             );
         }
@@ -5625,8 +5733,10 @@ impl Entity {
             .map_or(position, |entity| entity.tracking_position());
         self.last_sent_pos.store(sent_position);
         let chunk_pos = self.chunk_pos.load();
-        world.broadcast_to_chunk(
+        world.broadcast_to_chunk_shown(
             chunk_pos,
+            &[self],
+            &[],
             &CEntityPositionSync::new(
                 self.entity_id.into(),
                 sent_position,
@@ -6143,8 +6253,11 @@ impl Entity {
         };
 
         self.leash_release_cancelled.store(false, Ordering::Relaxed);
-        self.world.load().broadcast_to_chunk_editioned(
+        let world = self.world.load();
+        world.broadcast_to_chunk_shown_editioned(
             self.chunk_pos.load(),
+            &[self, holder.get_entity()],
+            &[],
             &je_packet,
             &be_packet,
         );
@@ -6418,8 +6531,11 @@ impl Entity {
             tick: VarULong(0),
         };
 
-        self.world.load().broadcast_to_chunk_editioned(
+        let world = self.world.load();
+        world.broadcast_to_chunk_shown_editioned(
             self.chunk_pos.load(),
+            &[self],
+            &[],
             &je_packet,
             &be_packet,
         );
@@ -7069,10 +7185,7 @@ impl Entity {
             .is_some_and(|p| p.get_entity().entity_id == passenger_entity_id);
         let link_type = if is_controlling { 1 } else { 2 };
 
-        let passenger_ids: Vec<VarInt> = passengers
-            .iter()
-            .map(|p| VarInt(p.get_entity().entity_id))
-            .collect();
+        let riders = passengers.clone();
         drop(passengers);
 
         position_rider(vehicle.as_ref(), passenger.as_ref());
@@ -7101,13 +7214,7 @@ impl Entity {
             },
         };
 
-        let world = vehicle_entity.world.load();
-        let chunk_pos = vehicle_entity.chunk_pos.load();
-        world.broadcast_to_chunk_editioned(
-            chunk_pos,
-            &CSetPassengers::new(VarInt(vehicle_entity.entity_id), &passenger_ids),
-            &be_link,
-        );
+        vehicle_entity.broadcast_passengers(&riders, Some(passenger_entity), Some(&be_link), &[]);
 
         vehicle.on_passenger_added(passenger.as_ref(), is_first_passenger);
         true
@@ -7191,10 +7298,7 @@ impl Entity {
             });
         let is_last_passenger = passengers.is_empty();
 
-        let passenger_ids: Vec<VarInt> = passengers
-            .iter()
-            .map(|passenger| VarInt(passenger.get_entity().entity_id))
-            .collect();
+        let riders = passengers.clone();
         drop(passengers);
 
         let be_unlink = pumpkin_protocol::bedrock::client::CSetActorLink {
@@ -7208,10 +7312,11 @@ impl Entity {
             },
         };
 
-        self.world.load().broadcast_to_chunk_editioned(
-            self.chunk_pos.load(),
-            &CSetPassengers::new(VarInt(self.entity_id), &passenger_ids),
-            &be_unlink,
+        self.broadcast_passengers(
+            &riders,
+            removed_passenger.as_ref().map(|p| p.get_entity()),
+            Some(&be_unlink),
+            &[],
         );
 
         if let Some(passenger) = removed_passenger
@@ -7280,7 +7385,7 @@ impl Entity {
             return false;
         }
 
-        let (removed_passenger, passenger_ids, is_last_passenger) = {
+        let (removed_passenger, riders, is_last_passenger) = {
             let mut passengers = self
                 .passengers
                 .lock()
@@ -7300,14 +7405,8 @@ impl Entity {
                 });
             let is_last_passenger = passengers.is_empty();
 
-            let passenger_ids: Vec<VarInt> = passengers
-                .iter()
-                .map(|p| VarInt(p.get_entity().entity_id))
-                .collect();
-            (removed_passenger, passenger_ids, is_last_passenger)
+            (removed_passenger, passengers.clone(), is_last_passenger)
         };
-
-        let chunk_pos = self.chunk_pos.load();
 
         if let Some((passenger, vehicle)) = removed_passenger {
             if let Some(this) = self.world.load().get_entity_by_id(self.entity_id) {
@@ -7345,8 +7444,6 @@ impl Entity {
             passenger_entity.send_bedrock_actor_data(&rider_meta);
 
             // Send CSetPassengers directly to the dismounting player before broadcasting it.
-            let world = self.world.load();
-            let passengers_packet = CSetPassengers::new(VarInt(self.entity_id), &passenger_ids);
             let be_unlink = pumpkin_protocol::bedrock::client::CSetActorLink {
                 link: pumpkin_protocol::bedrock::client::common::ActorLink {
                     ridden_unique_id: VarLong(i64::from(self.entity_id)),
@@ -7358,15 +7455,21 @@ impl Entity {
                 },
             };
             if let Some(player) = passenger.get_player() {
-                player.try_enqueue_packet_editioned(&passengers_packet, &be_unlink);
-                world.broadcast_to_chunk_except_editioned(
-                    chunk_pos,
+                if player.can_see_entity(self) {
+                    let ids = Self::passenger_ids_for(&riders, player);
+                    player.try_enqueue_packet_editioned(
+                        &CSetPassengers::new(VarInt(self.entity_id), &ids),
+                        &be_unlink,
+                    );
+                }
+                self.broadcast_passengers(
+                    &riders,
+                    Some(passenger_entity),
+                    Some(&be_unlink),
                     &[player.get_entity().entity_uuid],
-                    &passengers_packet,
-                    &be_unlink,
                 );
             } else {
-                world.broadcast_to_chunk_editioned(chunk_pos, &passengers_packet, &be_unlink);
+                self.broadcast_passengers(&riders, Some(passenger_entity), Some(&be_unlink), &[]);
             }
 
             if !reposition {
@@ -7433,11 +7536,7 @@ impl Entity {
             true
         } else {
             // No passenger was removed, still need to broadcast the passenger list
-            let world = self.world.load();
-            world.broadcast_to_chunk(
-                chunk_pos,
-                &CSetPassengers::new(VarInt(self.entity_id), &passenger_ids),
-            );
+            self.broadcast_passengers(&riders, None, None, &[]);
             false
         }
     }
@@ -7635,6 +7734,9 @@ impl Entity {
         if self.custom_name_visible.load(Relaxed) {
             nbt.put_bool("CustomNameVisible", true);
         }
+        if self.hidden_by_default.load(Relaxed) {
+            nbt.put_bool(HIDDEN_BY_DEFAULT_NBT, true);
+        }
         if self.is_silent() {
             nbt.put_bool("Silent", true);
         }
@@ -7771,6 +7873,10 @@ impl Entity {
         let custom_name_visible = nbt.get_bool("CustomNameVisible").unwrap_or(false);
         if self.custom_name_visible.load(Relaxed) != custom_name_visible {
             self.set_custom_name_visible(custom_name_visible);
+        }
+        // Never cleared from NBT: an entity stays hidden when in doubt.
+        if nbt.get_bool(HIDDEN_BY_DEFAULT_NBT).unwrap_or(false) {
+            self.hidden_by_default.store(true, Relaxed);
         }
         self.set_silent(nbt.get_bool("Silent").unwrap_or(false));
         self.set_has_no_gravity(nbt.get_bool("NoGravity").unwrap_or(false));

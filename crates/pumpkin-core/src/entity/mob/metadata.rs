@@ -464,10 +464,8 @@ impl MobMetadata {
         }
         if let Some(java_bytes) = self.to_java_spawn_metadata(CURRENT_MC_VERSION) {
             let meta_packet = CSetEntityMetadata::new(entity.entity_id.into(), java_bytes);
-            entity
-                .world
-                .load()
-                .broadcast_to_chunk(entity.chunk_pos.load(), &meta_packet);
+            let world = entity.world.load();
+            world.broadcast_to_chunk_shown(entity.chunk_pos.load(), &[entity], &[], &meta_packet);
         }
     }
 }

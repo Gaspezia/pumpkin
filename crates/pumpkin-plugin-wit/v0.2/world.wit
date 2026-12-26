@@ -1308,6 +1308,12 @@ interface %world {
         /// Spawns an entity of the specified type at the given position and rotation using an explicit UUID.
         spawn-entity-with-uuid: async func(entity-type: entity-type, pos: position, id: uuid, yaw: f32, pitch: f32) -> option<entity>;
 
+        /// Like `spawn-entity-with-uuid`, but the entity is hidden by default until
+        /// `player.show-entity`, and saved so. Meant for silent, inert entities (displays,
+        /// carriers): positional sounds played by mob behaviour, particles, team member names
+        /// and the owner in a projectile's spawn packet are not filtered.
+        spawn-hidden-entity-with-uuid: async func(entity-type: entity-type, pos: position, id: uuid, yaw: f32, pitch: f32) -> option<entity>;
+
         /// Spawns a dropped item entity with an explicit UUID, position, and rotation.
         spawn-item-with-uuid: async func(pos: position, item: item-stack, id: uuid, yaw: f32, pitch: f32) -> option<entity>;
 

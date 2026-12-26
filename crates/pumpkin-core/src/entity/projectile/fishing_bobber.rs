@@ -315,7 +315,7 @@ impl FishingBobberEntity {
         );
         entity.velocity.store(next);
         let packet = CEntityVelocity::new(entity.entity_id.into(), next);
-        world.broadcast_to_chunk(entity.chunk_pos.load(), &packet);
+        world.broadcast_to_chunk_shown(entity.chunk_pos.load(), &[entity], &[], &packet);
     }
 
     /// 1.8 drops the hook when its angler is gone, holds something else than a rod or is more

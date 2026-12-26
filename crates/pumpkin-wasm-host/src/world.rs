@@ -2528,6 +2528,29 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         spawn_entity_with_rotation(accessor, world, entity, yaw, pitch).await
     }
 
+    async fn spawn_hidden_entity_with_uuid(
+        accessor: &Accessor<PluginHostState, Self>,
+        world: Resource<World>,
+        entity_type: pumpkin::plugin::entity_types::EntityType,
+        pos: pumpkin::plugin::common::Position,
+        id: pumpkin::plugin::uuid::Uuid,
+        yaw: f32,
+        pitch: f32,
+    ) -> wasmtime::Result<Option<Resource<pumpkin::plugin::world::Entity>>> {
+        let world = accessor.with(|mut host| world_from_state(host.get(), &world))?;
+        let internal_type = super::entity::from_wit_entity_type(entity_type)?;
+        let pos = pumpkin_util::math::vector3::Vector3::new(pos.0, pos.1, pos.2);
+        let uuid = <pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::from_wit(&id);
+        let entity = pumpkin_core::entity::r#type::from_type(internal_type, pos, &world, uuid);
+        // Before the tracker sees it, so that no client is ever told of it.
+        entity
+            .get_entity()
+            .hidden_by_default
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        size_cube_mob(&entity, &world);
+        spawn_entity_with_rotation(accessor, world, entity, yaw, pitch).await
+    }
+
     async fn spawn_item_with_uuid(
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
@@ -3759,6 +3782,99 @@ pub(crate) fn encode_particle_data(
             buf.extend_from_slice(&(d.argb as i32).to_be_bytes());
             Ok((particle, buf))
         }
+    }
+}
+
+#[cfg(test)]
+mod hidden_spawn_tests {
+    use super::*;
+    use crate::{
+        concurrent_store::{TokioSpawner, start_legacy_store},
+        plugin::WasmPlugin,
+        uuid::UuidExt,
+    };
+    use pumpkin_core::{data::VanillaData, server::Server};
+    use std::sync::atomic::Ordering;
+    use wasmtime::{Config, Engine, Store};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn spawn_hidden_entity_with_uuid_spawns_it_hidden()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let basic = pumpkin_config::BasicConfiguration {
+            default_level_name: folder.path().to_string_lossy().into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut advanced = pumpkin_config::AdvancedConfiguration::default();
+        advanced.update_checker.enabled = false;
+        advanced.networking.java.online_mode = false;
+        advanced.networking.bedrock.enabled = false;
+        advanced.networking.bedrock.authentication.enabled = false;
+        let server = Server::new(
+            basic,
+            advanced,
+            pumpkin_config::TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+        let world = server.worlds.load().first().cloned().ok_or("No world")?;
+
+        let mut config = Config::new();
+        config.wasm_component_model(true);
+        config.wasm_component_model_async(true);
+        config.concurrency_support(true);
+        let engine = Engine::new(&config)?;
+        let spawner = Arc::new(TokioSpawner::new(tokio::runtime::Handle::current()));
+        let plugin = Arc::new(WasmPlugin {
+            plugin_instance: Arc::new(()),
+            api_version: "0.2.1".to_string(),
+            binding_language: None,
+            store: start_legacy_store(
+                Store::new(&engine, PluginHostState::new()),
+                crate::concurrent_store::LegacySyncReentry::new(),
+                spawner,
+            )
+            .await?,
+            task_scheduler: Arc::default(),
+        });
+        let mut store = Store::new(&engine, PluginHostState::new());
+        store.data_mut().plugin = Some(Arc::downgrade(&plugin));
+        let resource = store.data_mut().add::<World>(world.clone())?;
+        let uuid = uuid::Uuid::new_v4();
+
+        store
+            .run_concurrent(async |accessor| {
+                let accessor = accessor.with_getter::<HasSelf<PluginHostState>>(|state| state);
+                <HasSelf<PluginHostState> as pumpkin::plugin::world::HostWorldWithStore<
+                    PluginHostState,
+                >>::spawn_hidden_entity_with_uuid(
+                    &accessor,
+                    resource,
+                    pumpkin::plugin::entity_types::EntityType::ItemDisplay,
+                    (0.5, 80.0, 0.5),
+                    <pumpkin::plugin::uuid::Uuid as UuidExt>::to_wit(&uuid),
+                    0.0,
+                    0.0,
+                )
+                .await
+                .map(|entity| entity.is_some())
+            })
+            .await??
+            .then_some(())
+            .ok_or("The spawn was refused")?;
+
+        let entity = world.get_entity_by_uuid(uuid).ok_or("Not in the world")?;
+        assert!(
+            entity
+                .get_entity()
+                .hidden_by_default
+                .load(Ordering::Relaxed)
+        );
+        server.shutdown().await;
+        Ok(())
     }
 }
 
