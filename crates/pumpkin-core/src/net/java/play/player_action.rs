@@ -203,13 +203,14 @@ impl JavaClient {
                     let entity = &player.get_entity();
                     let world = entity.world.load_full();
                     let gamemode = player.gamemode.load();
-                    // Vanilla STOP_DESTROY_BLOCK only applies to the current destroy target.
-                    let is_mining_target = player.mining.load(Ordering::Relaxed)
-                        && *player
-                            .mining_pos
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            == location;
+                    // Vanilla STOP_DESTROY_BLOCK only applies to the last started target. `mining`
+                    // may be off: a client whose target left its reach and came back aborts,
+                    // then resumes the dig without a new start.
+                    let is_mining_target = *player
+                        .mining_pos
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        == location;
                     if gamemode != GameMode::Creative && !is_mining_target {
                         self.update_sequence(player_action.sequence.0);
                         return;
@@ -322,5 +323,83 @@ impl JavaClient {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(position);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::{java_sound_recipient, server};
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_util::math::{vector2::Vector2, vector3::Vector3};
+    use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dig_resumed_after_an_abort_breaks_only_its_own_block()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        world
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(4, 0), ChunkData::empty_sync(4, 0));
+        let (player, _peer) = java_sound_recipient(&server, &world, "ResumedDig")?;
+        player.set_client_loaded(true);
+        // Mining is five times slower in the air.
+        player.get_entity().on_ground.store(true, Ordering::Relaxed);
+        player.get_entity().pos.store(Vector3::new(66.5, 64.0, 2.5));
+        // Outside the spawn protection.
+        let target = BlockPos::new(66, 64, 4);
+        let other = BlockPos::new(67, 64, 4);
+        let place = |position: BlockPos| {
+            world.set_block_state(
+                &position,
+                Block::DIRT.default_state.id,
+                BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+            );
+        };
+        place(target);
+        place(other);
+        let client = player.client.java().ok_or("Expected Java client")?;
+        let act = |status: Status, position: BlockPos| {
+            let action = SPlayerAction {
+                status: VarInt(status as i32),
+                position,
+                face: 1,
+                sequence: VarInt(0),
+            };
+            client.handle_player_action(&player, &action, &server);
+        };
+
+        act(Status::StartedDigging, target);
+        act(Status::CancelledDigging, target);
+        // Dirt takes 15 ticks by hand.
+        player.tick_counter.fetch_add(15, Ordering::Relaxed);
+
+        act(Status::FinishedDigging, other);
+        assert!(!world.get_block_state(&other).is_air());
+        assert!(!world.get_block_state(&target).is_air());
+
+        act(Status::FinishedDigging, target);
+        assert!(world.get_block_state(&target).is_air());
+
+        // A block placed back there takes the full time again, without a new start.
+        place(target);
+        act(Status::FinishedDigging, target);
+        assert!(!world.get_block_state(&target).is_air());
+        player.tick_counter.fetch_add(15, Ordering::Relaxed);
+        act(Status::FinishedDigging, target);
+        assert!(world.get_block_state(&target).is_air());
+
+        // The abort does not let a dig finish early.
+        act(Status::StartedDigging, other);
+        act(Status::CancelledDigging, other);
+        act(Status::FinishedDigging, other);
+        assert!(!world.get_block_state(&other).is_air());
+
+        client.close();
+        server.shutdown().await;
+        Ok(())
     }
 }

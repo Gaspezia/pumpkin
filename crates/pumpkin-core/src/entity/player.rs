@@ -6518,6 +6518,19 @@ impl Player {
         !state.tool_required() || self.inventory().held_item().is_correct_for_drops(block)
     }
 
+    /// A finished dig needs no new start, so a block placed back at the mined position must not
+    /// inherit the time spent on the broken one. Vanilla keeps that time.
+    fn restart_mining_time(&self, position: &BlockPos) {
+        let mining_pos = *self
+            .mining_pos
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if mining_pos == *position {
+            self.start_mining_time
+                .store(self.tick_counter.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+    }
+
     pub fn break_block(self: &Arc<Self>, position: &BlockPos) -> bool {
         let world = self.world();
         let (block, state) = world.get_block_and_state(position);
@@ -6560,6 +6573,7 @@ impl Player {
 
         let new_state = world.break_block(position, Some(self), flags);
         if new_state.is_some() {
+            self.restart_mining_time(position);
             if let Some(server) = &server {
                 server
                     .block_registry
