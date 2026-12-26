@@ -81,6 +81,7 @@ Avant, depuis le 2026-12-07 (branche `gaspezia-next`, Gaspezia/Backlogs#293) : b
 | 93 | Une fin de minage est acceptee apres un abandon, si le bloc est le dernier commence (minage repris en sautant) | branche `fix/reprise-5323-5397-264` | Pumpkin-MC#5323 (fusionnee, reprise telle quelle ; le test est a nous) | Gaspezia/Backlogs#487 | 2026-12-25 |
 | 94 | Le keep-alive ne coupe plus la lecture d'un paquet recu a moitie (deux boucles separees) | branche `fix/reprise-5323-5397-264` | Pumpkin-MC#5397 (fusionnee, reprise telle quelle) | Gaspezia/Backlogs#487 | 2026-12-25 |
 | 95 | Le temps de minage repart de zero quand le joueur casse son bloc : un bloc repose au meme endroit ne se recasse pas d'un coup | branche `fix/reprise-5323-5397-264` | aucune (propre au fork, plus strict que vanilla) | Gaspezia/Backlogs#487 | 2026-12-26 |
+| 96 | Les regles de jeu demandees par un plugin sont associees par leur nom, plus par leur position : en 26.4, `spawn_mobs = false` coupait `spawner_blocks_work` et les creatures apparaissaient | branche `fix/plugin-game-rule-order` | aucune (proposable, meme defaut dans `master` @ `42d29bf37`) | Gaspezia/Backlogs#491 | 2026-12-26 |
 | 37 | Combat PvP 1.8, lot 3 (L7, canne a peche) : lancer 1,5, gravite 0,04 puis trainee 0,92/0,5, accroche par un coup a 0 degat (recul et invulnerabilite), jamais de traction d'un joueur, flotteur retire si la canne n'est plus tenue | branche `gaspezia-patch/pvp18-rod` | aucune (propre au fork) | PR Gaspezia/pumpkin #39 | 2026-11-21 |
 | 36 | Combat PvP 1.8, lot 3 (L6, projectiles) : depart a l'oeil avec decalage lateral 0,16, imprecision gaussienne 0,0075, ordre deplacement-trainee-gravite des objets lances, fleche dans l'eau, marge de collision 0,3, tireur touchable apres 5 ticks, Frappe sans resistance, potion jetable | branche `gaspezia-patch/pvp18-projectiles` | aucune (propre au fork) | PR Gaspezia/pumpkin #38 | 2026-11-21 |
 | 18 | `hide-player` masque reellement le joueur cote client (destruction de l'entite, plus de spawn tant qu'il est cache, retrait de la tab list) ; `show-player` restaure | branche `gaspezia-patch/hide-player` | aucune (proposable) | PR Gaspezia/pumpkin (lot 3 du 2026-11-20) | 2026-11-20 |
@@ -804,6 +805,13 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - 95 : sans lui, le patch 93 laissait un client modifie envoyer une fin seule sur un bloc repose (obsidienne d'un lit en BedWars) et le casser aussitot. `Player::break_block` remet `start_mining_time` au tick courant si le bloc casse est la cible. Un client normal compte lui aussi depuis zero. Meme test que le patch 93.
 - 94 : `get_raw_packet` ne supporte pas l'annulation ; un keep-alive tombant au milieu d'un paquet jetait les octets deja lus. Tests amont dans `keep_alive.rs`.
 - A la fusion de la 0.3.1 : prendre la version amont, garder le test du patch 93.
+
+### Patch 96 : regles de jeu des plugins decalees en 26.4
+
+- `from_wit_game_rule` convertissait par `transmute`, en supposant le meme ordre des deux cotes. En 26.4, `pumpkin-data` place `spawner_blocks_work` avant `spawn_mobs` et `command_blocks_work` avant `command_block_output`, pas `game-rules.wit`. La branche 26.3 n'est pas touchee : memes ordres.
+- Un plugin qui relit sa regle ne voit rien : la lecture passe par la meme conversion.
+- Les autres listes converties par position ont ete comparees le 2026-12-26 et concordent, sauf `EntityStatus` : `send_entity_status` convertit une position en discriminant non contigu (faux aussi en 26.3). Aucun de nos modes ne l'appelle ; non corrige.
+- Test : `wit_game_rules_keep_their_name`.
 
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 

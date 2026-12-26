@@ -83,9 +83,68 @@ use pumpkin_core::entity::mob::spawn::{EntitySpawnReason, finalize_spawn};
 use pumpkin_core::world::explosion::ExplosionInteraction;
 use pumpkin_data::game_rules::{GameRule, GameRuleValue};
 
-pub(crate) fn from_wit_game_rule(rule: WitGameRule) -> GameRule {
-    // SAFETY: WIT GameRule and pumpkin_data::game_rules::GameRule have identical variant order
-    unsafe { std::mem::transmute::<u8, GameRule>(rule as u8) }
+pub(crate) const fn from_wit_game_rule(rule: WitGameRule) -> GameRule {
+    match rule {
+        WitGameRule::AdvanceTime => GameRule::AdvanceTime,
+        WitGameRule::AdvanceWeather => GameRule::AdvanceWeather,
+        WitGameRule::AllowEnteringNetherUsingPortals => GameRule::AllowEnteringNetherUsingPortals,
+        WitGameRule::BlockDrops => GameRule::BlockDrops,
+        WitGameRule::BlockExplosionDropDecay => GameRule::BlockExplosionDropDecay,
+        WitGameRule::CommandBlocksWork => GameRule::CommandBlocksWork,
+        WitGameRule::CommandBlockOutput => GameRule::CommandBlockOutput,
+        WitGameRule::DrowningDamage => GameRule::DrowningDamage,
+        WitGameRule::ElytraMovementCheck => GameRule::ElytraMovementCheck,
+        WitGameRule::EnderPearlsVanishOnDeath => GameRule::EnderPearlsVanishOnDeath,
+        WitGameRule::EntityDrops => GameRule::EntityDrops,
+        WitGameRule::FallDamage => GameRule::FallDamage,
+        WitGameRule::FireDamage => GameRule::FireDamage,
+        WitGameRule::FireSpreadRadiusAroundPlayer => GameRule::FireSpreadRadiusAroundPlayer,
+        WitGameRule::ForgiveDeadPlayers => GameRule::ForgiveDeadPlayers,
+        WitGameRule::FreezeDamage => GameRule::FreezeDamage,
+        WitGameRule::GlobalSoundEvents => GameRule::GlobalSoundEvents,
+        WitGameRule::ImmediateRespawn => GameRule::ImmediateRespawn,
+        WitGameRule::KeepInventory => GameRule::KeepInventory,
+        WitGameRule::LavaSourceConversion => GameRule::LavaSourceConversion,
+        WitGameRule::LimitedCrafting => GameRule::LimitedCrafting,
+        WitGameRule::LocatorBar => GameRule::LocatorBar,
+        WitGameRule::LogAdminCommands => GameRule::LogAdminCommands,
+        WitGameRule::MaxBlockModifications => GameRule::MaxBlockModifications,
+        WitGameRule::MaxCommandForks => GameRule::MaxCommandForks,
+        WitGameRule::MaxCommandSequenceLength => GameRule::MaxCommandSequenceLength,
+        WitGameRule::MaxEntityCramming => GameRule::MaxEntityCramming,
+        WitGameRule::MaxMinecartSpeed => GameRule::MaxMinecartSpeed,
+        WitGameRule::MaxSnowAccumulationHeight => GameRule::MaxSnowAccumulationHeight,
+        WitGameRule::MobDrops => GameRule::MobDrops,
+        WitGameRule::MobExplosionDropDecay => GameRule::MobExplosionDropDecay,
+        WitGameRule::MobGriefing => GameRule::MobGriefing,
+        WitGameRule::NaturalHealthRegeneration => GameRule::NaturalHealthRegeneration,
+        WitGameRule::PlayerMovementCheck => GameRule::PlayerMovementCheck,
+        WitGameRule::PlayersNetherPortalCreativeDelay => GameRule::PlayersNetherPortalCreativeDelay,
+        WitGameRule::PlayersNetherPortalDefaultDelay => GameRule::PlayersNetherPortalDefaultDelay,
+        WitGameRule::PlayersSleepingPercentage => GameRule::PlayersSleepingPercentage,
+        WitGameRule::ProjectilesCanBreakBlocks => GameRule::ProjectilesCanBreakBlocks,
+        WitGameRule::Pvp => GameRule::Pvp,
+        WitGameRule::Raids => GameRule::Raids,
+        WitGameRule::RandomTickSpeed => GameRule::RandomTickSpeed,
+        WitGameRule::ReducedDebugInfo => GameRule::ReducedDebugInfo,
+        WitGameRule::RespawnRadius => GameRule::RespawnRadius,
+        WitGameRule::SendCommandFeedback => GameRule::SendCommandFeedback,
+        WitGameRule::ShowAdvancementMessages => GameRule::ShowAdvancementMessages,
+        WitGameRule::ShowDeathMessages => GameRule::ShowDeathMessages,
+        WitGameRule::SpawnerBlocksWork => GameRule::SpawnerBlocksWork,
+        WitGameRule::SpawnMobs => GameRule::SpawnMobs,
+        WitGameRule::SpawnMonsters => GameRule::SpawnMonsters,
+        WitGameRule::SpawnPatrols => GameRule::SpawnPatrols,
+        WitGameRule::SpawnPhantoms => GameRule::SpawnPhantoms,
+        WitGameRule::SpawnWanderingTraders => GameRule::SpawnWanderingTraders,
+        WitGameRule::SpawnWardens => GameRule::SpawnWardens,
+        WitGameRule::SpectatorsGenerateChunks => GameRule::SpectatorsGenerateChunks,
+        WitGameRule::SpreadVines => GameRule::SpreadVines,
+        WitGameRule::TntExplodes => GameRule::TntExplodes,
+        WitGameRule::TntExplosionDropDecay => GameRule::TntExplosionDropDecay,
+        WitGameRule::UniversalAnger => GameRule::UniversalAnger,
+        WitGameRule::WaterSourceConversion => GameRule::WaterSourceConversion,
+    }
 }
 
 pub(crate) fn to_wit_game_rule_value(value: &GameRuleValue<i64, bool>) -> WitGameRuleValue {
@@ -3706,6 +3765,24 @@ pub(crate) fn encode_particle_data(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wit_game_rules_keep_their_name() {
+        use WitGameRule as W;
+        let cases = [
+            (W::CommandBlockOutput, "command_block_output"),
+            (W::CommandBlocksWork, "command_blocks_work"),
+            (W::EntityDrops, "entity_drops"),
+            (W::SpawnMobs, "spawn_mobs"),
+            (W::SpawnMonsters, "spawn_monsters"),
+            (W::SpawnWardens, "spawn_wardens"),
+            (W::SpawnerBlocksWork, "spawner_blocks_work"),
+            (W::WaterSourceConversion, "water_source_conversion"),
+        ];
+        for (rule, name) in cases {
+            assert_eq!(from_wit_game_rule(rule).to_string(), name, "{rule:?}");
+        }
+    }
 
     #[test]
     fn wit_sound_maps_one_per_category() {
