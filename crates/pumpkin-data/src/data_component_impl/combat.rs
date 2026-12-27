@@ -267,28 +267,25 @@ impl DataComponentImpl for AttributeModifiersImpl {
         let mut modifiers = Vec::with_capacity(self.attribute_modifiers.len());
         for m in self.attribute_modifiers.iter() {
             let mut entries = vec![
-                (get_str_hash("type"), namespaced(m.r#type.name)),
-                (get_str_hash("id"), namespaced(&m.id)),
-                (get_str_hash("amount"), get_double_hash(m.amount)),
-                (
-                    get_str_hash("operation"),
-                    get_str_hash(m.operation.to_name()),
-                ),
+                ("type", namespaced(m.r#type.name)),
+                ("id", namespaced(&m.id)),
+                ("amount", get_double_hash(m.amount)),
+                ("operation", get_str_hash(m.operation.to_name())),
             ];
             if !matches!(m.slot, crate::AttributeModifierSlot::Any) {
-                entries.push((get_str_hash("slot"), get_str_hash(slot_to_name(&m.slot))));
+                entries.push(("slot", get_str_hash(slot_to_name(&m.slot))));
             }
             match &m.display {
                 ModifierDisplay::Default => {}
                 ModifierDisplay::Hidden => {
-                    let mut display = [(get_str_hash("type"), get_str_hash("hidden"))];
-                    entries.push((get_str_hash("display"), get_map_hash(&mut display)));
+                    let display = [("type", get_str_hash("hidden"))];
+                    entries.push(("display", get_map_hash(display)));
                 }
                 ModifierDisplay::Override(_) => return 0,
             }
-            modifiers.push(get_map_hash(&mut entries));
+            modifiers.push(get_map_hash(entries));
         }
-        get_list_hash(modifiers.into_iter()) as i32
+        get_list_hash(modifiers) as i32
     }
     default_impl!(AttributeModifiers);
 }
@@ -734,13 +731,13 @@ impl DataComponentImpl for AttackRangeImpl {
             ("hitbox_margin", 0.3),
             ("mob_factor", 1.0),
         ];
-        let mut entries: Vec<(u32, u32)> = FIELDS
+        let entries: Vec<(&str, u32)> = FIELDS
             .iter()
             .zip(self.values())
             .filter(|((_, default), value)| value.to_bits() != default.to_bits())
-            .map(|((name, _), value)| (get_str_hash(name), get_float_hash(value)))
+            .map(|((name, _), value)| (*name, get_float_hash(value)))
             .collect();
-        get_map_hash(&mut entries) as i32
+        get_map_hash(entries) as i32
     }
     default_impl!(AttackRange);
 }

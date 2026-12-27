@@ -1972,8 +1972,11 @@ pub struct Entity {
     // The passengers that entity has
     pub passengers: std::sync::Mutex<Vec<Arc<dyn EntityBase>>>,
     pub(crate) tracking_pairing_lock: std::sync::Mutex<()>,
-    /// The vehicle that entity is in
-    pub vehicle: std::sync::Mutex<Option<Weak<dyn EntityBase>>>,
+    /// The vehicle that entity is in. Write it through `set_vehicle`, which keeps `riding` in step.
+    vehicle: std::sync::Mutex<Option<Weak<dyn EntityBase>>>,
+    /// Whether `vehicle` is set. Sits with the other flags each tick reads, so an entity without
+    /// a vehicle never loads the cache line of the mutex.
+    riding: AtomicBool,
     /// The entity this entity is attached/leashed to (if any)
     pub leashed_to: std::sync::Mutex<Option<Weak<dyn EntityBase>>>,
     // Saving can happen after the weak holder expires. Read this UUID under `leashed_to`.
@@ -2354,6 +2357,7 @@ impl Entity {
             passengers: std::sync::Mutex::new(Vec::new()),
             tracking_pairing_lock: std::sync::Mutex::new(()),
             vehicle: std::sync::Mutex::new(None),
+            riding: AtomicBool::new(false),
             leashed_to: std::sync::Mutex::new(None),
             saved_leash_holder: std::sync::Mutex::new(None),
             delayed_leash: std::sync::Mutex::new(None),
@@ -5001,14 +5005,18 @@ impl Entity {
         }
     }
 
-    pub fn get_rotation_16(&self) -> u8 {
-        let adjusted_yaw = self.yaw.load().rem_euclid(360.0);
+    fn rotation_segment(yaw: f32) -> u8 {
+        // SegmentedAnglePrecision rounds the f32 product toward positive infinity on ties.
+        let turns = yaw * (16.0 / 360.0);
+        ((f64::from(turns) + 0.5).floor() as i32 & 15) as u8
+    }
 
-        ((adjusted_yaw / 22.5).round() as u8) % 16
+    pub fn get_rotation_16(&self) -> u8 {
+        Self::rotation_segment(self.yaw.load())
     }
 
     pub fn get_flipped_rotation_16(&self) -> u8 {
-        (self.get_rotation_16() + 8) % 16
+        Self::rotation_segment(self.yaw.load() + 180.0)
     }
 
     pub fn get_facing(&self) -> Facing {
@@ -5041,10 +5049,11 @@ impl Entity {
         let pitch = self.pitch.load().to_radians();
         let yaw = -self.yaw.load().to_radians();
 
-        let sin_p = pitch.sin();
-        let cos_p = pitch.cos();
-        let sin_y = yaw.sin();
-        let cos_y = yaw.cos();
+        // Direction.orderedByNearest uses the vanilla table, including exact cardinal zeros.
+        let sin_p = pumpkin_util::math::sin(pitch);
+        let cos_p = pumpkin_util::math::cos(pitch);
+        let sin_y = pumpkin_util::math::sin(yaw);
+        let cos_y = pumpkin_util::math::cos(yaw);
 
         let east_west = if sin_y > 0.0 {
             Facing::East
@@ -6993,15 +7002,33 @@ impl Entity {
             .any(|passenger| passenger.get_entity().entity_id == id)
     }
 
-    pub fn has_vehicle(&self) -> bool {
-        self.vehicle
+    /// Replaces the vehicle and returns the previous one.
+    pub(crate) fn set_vehicle(
+        &self,
+        vehicle: Option<Weak<dyn EntityBase>>,
+    ) -> Option<Weak<dyn EntityBase>> {
+        let mut current = self
+            .vehicle
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(|v| v.strong_count() > 0)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.riding.store(vehicle.is_some(), Ordering::Release);
+        std::mem::replace(&mut *current, vehicle)
+    }
+
+    pub fn has_vehicle(&self) -> bool {
+        self.riding.load(Ordering::Acquire)
+            && self
+                .vehicle
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|v| v.strong_count() > 0)
     }
 
     pub fn get_vehicle(&self) -> Option<Arc<dyn EntityBase>> {
+        if !self.riding.load(Ordering::Acquire) {
+            return None;
+        }
         self.vehicle
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -7193,10 +7220,7 @@ impl Entity {
         }
 
         passenger.on_started_riding();
-        *passenger_entity
-            .vehicle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::downgrade(&vehicle));
+        passenger_entity.set_vehicle(Some(Arc::downgrade(&vehicle)));
 
         if let Some(player) = passenger.get_player() {
             let other_passenger_type = passengers
@@ -7308,10 +7332,7 @@ impl Entity {
                 .remove_passenger_sync(passenger_entity.entity_id);
         }
         passenger.on_started_riding();
-        *passenger_entity
-            .vehicle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::downgrade(&vehicle));
+        passenger_entity.set_vehicle(Some(Arc::downgrade(&vehicle)));
         let mut passengers = self
             .passengers
             .lock()
@@ -7358,11 +7379,7 @@ impl Entity {
             .position(|passenger| passenger.get_entity().entity_id == passenger_id)
             .map(|index| {
                 let passenger = passengers.remove(index);
-                *passenger
-                    .get_entity()
-                    .vehicle
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                passenger.get_entity().set_vehicle(None);
                 passenger
             });
         let is_last_passenger = passengers.is_empty();
@@ -7464,12 +7481,7 @@ impl Entity {
                 .position(|p| p.get_entity().entity_id == passenger_id)
                 .map(|idx| {
                     let passenger = passengers.remove(idx);
-                    let vehicle = passenger
-                        .get_entity()
-                        .vehicle
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .take();
+                    let vehicle = passenger.get_entity().set_vehicle(None);
                     (passenger, vehicle)
                 });
             let is_last_passenger = passengers.is_empty();
@@ -8169,6 +8181,14 @@ fn interact_with_shears(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_segment_rounds_before_wrapping_negative_yaw() {
+        assert_eq!(Entity::rotation_segment(-11.250_01), 15);
+        assert_eq!(Entity::rotation_segment(-11.25), 0);
+        assert_eq!(Entity::rotation_segment(11.249_999), 0);
+        assert_eq!(Entity::rotation_segment(11.25), 1);
+    }
 
     #[tokio::test]
     async fn concurrent_leash_shearing_drops_one_lead_per_connection()

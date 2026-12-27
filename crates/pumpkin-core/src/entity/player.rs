@@ -816,7 +816,7 @@ pub struct Player {
     root_vehicle_uuid: AtomicCell<Option<Uuid>>,
     pub chat_session: Arc<Mutex<ChatSession>>,
     pub signature_cache: Mutex<MessageCache>,
-    pending_beacon_refunds: Mutex<Vec<ItemStack>>,
+    pending_item_refunds: Mutex<Vec<ItemStack>>,
     pub player_screen_handler: Arc<std::sync::Mutex<PlayerScreenHandler>>,
     pub current_screen_handler: std::sync::Mutex<Arc<std::sync::Mutex<dyn ScreenHandler>>>,
     pub screen_handler_sync_id: AtomicU8,
@@ -1184,7 +1184,7 @@ impl Player {
             root_vehicle_uuid: AtomicCell::new(None),
             chat_session: Arc::new(Mutex::new(ChatSession::default())), // Placeholder value until the player actually sets their session id
             signature_cache: Mutex::new(MessageCache::default()),
-            pending_beacon_refunds: Mutex::default(),
+            pending_item_refunds: Mutex::default(),
             player_screen_handler: player_screen_handler.clone(),
             current_screen_handler: std::sync::Mutex::new(player_screen_handler),
             screen_handler_sync_id: AtomicU8::new(0),
@@ -1332,6 +1332,16 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = footer.clone();
         self.try_send_client_packet(&CTabList::new(header, footer));
+    }
+
+    pub(crate) fn apply_use_cooldown(&self, stack: &ItemStack) {
+        if let Some(cooldown) = stack.get_use_cooldown() {
+            let group = cooldown
+                .cooldown_group
+                .clone()
+                .unwrap_or_else(|| stack.item.registry_key.to_string());
+            self.start_cooldown(group, (cooldown.seconds * 20.0) as i32);
+        }
     }
 
     pub fn start_cooldown(&self, group: String, duration: i32) {
@@ -2387,7 +2397,7 @@ impl Player {
 
     /// Damages a stack through the player's item events; the caller handles inventory and break updates.
     pub fn damage_item_stack(&self, stack: &mut ItemStack, amount: i32) -> DamageResult {
-        self.damage_item_stack_internal(stack, amount, true)
+        self.damage_item_stack_internal(stack, amount, true, None)
     }
 
     /// Vanilla `hurtAndBreak` on a held stack: also counts the break and plays it for `hand`.
@@ -2416,7 +2426,7 @@ impl Player {
         stack: &mut ItemStack,
         amount: i32,
     ) -> DamageResult {
-        self.damage_item_stack_internal(stack, amount, false)
+        self.damage_item_stack_internal(stack, amount, false, None)
     }
 
     fn damage_item_stack_internal(
@@ -2424,6 +2434,7 @@ impl Player {
         stack: &mut ItemStack,
         amount: i32,
         allow_break: bool,
+        inventory_slot: Option<(usize, &ItemStack)>,
     ) -> DamageResult {
         if matches!(
             self.gamemode.load(),
@@ -2449,7 +2460,11 @@ impl Player {
                     amount,
                 );
             event = server.plugin_manager.fire_blocking(server, event);
-            if event.cancelled {
+            if event.cancelled
+                || inventory_slot.is_some_and(|(index, original)| {
+                    !self.inventory.get_slot(index).are_equal(original)
+                })
+            {
                 return DamageResult::Untouched;
             }
             event.damage
@@ -2474,6 +2489,14 @@ impl Player {
                     vehicle_type,
                 },
             );
+            // Vanilla applies damage after the criterion and before the break callback.
+            if let Some((index, original)) = inventory_slot
+                && !self
+                    .inventory
+                    .replace_slot_if_unchanged(index, original, stack.clone())
+            {
+                return DamageResult::Untouched;
+            }
         }
         if result == DamageResult::Broken
             && let Some((server, player)) = player_context
@@ -2499,7 +2522,8 @@ impl Player {
     }
 
     fn damage_inventory_slot(&self, slot: &EquipmentSlot, slot_index: usize, amount: i32) -> bool {
-        let mut stack = self.inventory.get_slot(slot_index);
+        let original = self.inventory.get_slot(slot_index);
+        let mut stack = original.clone();
         let original_item = stack.item;
         let break_sound = stack
             .get_data_component::<pumpkin_data::data_component_impl::BreakSoundImpl>()
@@ -2507,11 +2531,13 @@ impl Player {
                 pumpkin_data::data_component_impl::IdOr::Id(s) => Some(s),
                 pumpkin_data::data_component_impl::IdOr::Value(_) => None,
             });
-        let result = self.damage_item_stack(&mut stack, amount);
-        let updated = (result != DamageResult::Untouched).then_some((result, stack.clone()));
-
-        if let Some((result, updated_stack)) = updated {
-            self.inventory.set_slot(slot_index, updated_stack.clone());
+        let result = self.damage_item_stack_internal(
+            &mut stack,
+            amount,
+            true,
+            Some((slot_index, &original)),
+        );
+        if result != DamageResult::Untouched {
             if result == DamageResult::Broken {
                 self.increment_stat(
                     statistics::StatisticCategory::Broken,
@@ -2532,6 +2558,7 @@ impl Player {
                 );
             }
 
+            let updated_stack = self.inventory.get_slot(slot_index);
             self.try_send_slot_set_packet(&CSetPlayerInventory::new(
                 (slot_index as i32).into(),
                 &ItemStackSerializer::from(updated_stack.clone()),
@@ -2737,7 +2764,12 @@ impl Player {
         } else if respawn_point.force
             && [*pos, pos.up()].into_iter().all(|at| {
                 let state = world.get_block_state(&at);
-                !state.is_solid() && !state.is_liquid()
+                (!state.is_solid() && !state.is_liquid())
+                    || state
+                        .id
+                        .to_block()
+                        .has_tag(&tag::Block::MINECRAFT_ALL_SIGNS)
+                    || state.id.to_block().has_tag(&tag::Block::MINECRAFT_BANNERS)
             })
         {
             (
@@ -3330,7 +3362,7 @@ impl Player {
             return;
         }
 
-        if let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id) {
+        let messages = if let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id) {
             let event = crate::plugin::api::events::block::sign_change::SignChangeEvent::new(
                 world.clone(),
                 player_arc,
@@ -3343,24 +3375,39 @@ impl Player {
             } else {
                 event
             };
-            if event.cancelled {
+            if event.cancelled || event.lines.len() != 4 {
                 return;
             }
+            std::array::from_fn(|i| Box::from(event.lines[i].as_str()))
+        } else {
+            lines.map(Box::<str>::from)
+        };
+        if !Arc::ptr_eq(&world, &self.world())
+            || !world
+                .get_block_entity(&location)
+                .is_some_and(|live| Arc::ptr_eq(&live, &block_entity))
+        {
+            return;
         }
-
-        sign_entity
-            .get_text(is_front_text)
-            .set_client_messages(&lines.map(Box::<str>::from));
-        *sign_entity
+        let mut editor = sign_entity
             .currently_editing_player()
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if sign_entity.is_waxed() || *editor != Some(self.gameprofile.id) {
+            return;
+        }
+        sign_entity
+            .get_text(is_front_text)
+            .update_messages(&messages, self.is_text_filtering_enabled());
+        *editor = None;
+        drop(editor);
         world.update_block_entity(&block_entity);
     }
 
     pub fn open_sign_editor(&self, location: BlockPos, is_front_text: bool) {
-        if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
-            && let Some(server) = self.world().server.upgrade()
+        let world = self.world();
+        if let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id)
+            && let Some(server) = world.server.upgrade()
         {
             let mut event =
                 crate::plugin::api::events::player::player_open_sign::PlayerOpenSignEvent {
@@ -3370,19 +3417,25 @@ impl Player {
                     cancelled: false,
                 };
             event = server.plugin_manager.fire_blocking(&server, event);
-            if event.cancelled {
+            if event.cancelled || !Arc::ptr_eq(&world, &self.world()) {
                 return;
             }
         }
-        if let Some(block_entity) = self.world().get_block_entity(&location)
-            && let Some(sign) =
-                crate::block::entities::sign::SignEntityRef::from_block_entity(&*block_entity)
-        {
-            *sign
-                .currently_editing_player()
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(self.gameprofile.id);
+        let Some(block_entity) = world.get_block_entity(&location) else {
+            return;
+        };
+        let Some(sign) =
+            crate::block::entities::sign::SignEntityRef::from_block_entity(&*block_entity)
+        else {
+            return;
+        };
+        let mut editor = sign.editor(&world);
+        if sign.is_waxed() || editor.is_some_and(|id| id != self.gameprofile.id) {
+            return;
         }
+        *editor = Some(self.gameprofile.id);
+        drop(editor);
+        self.reset_block_change(location);
         self.try_enqueue_packet_editioned(
             &COpenSignEditor::new(location, is_front_text),
             &pumpkin_protocol::bedrock::client::open_sign::COpenSign::new(location, is_front_text),
@@ -3534,12 +3587,20 @@ impl Player {
             if let Some(block_entity) = world.get_block_entity(&pos)
                 && let Some(nbt) = block_entity.chunk_data_nbt()
             {
-                let bytes = pumpkin_nbt::Nbt::from(nbt).write_unnamed();
-                client.try_send_packet(&CBlockEntityData::new(
-                    pos,
-                    VarInt(block_entity.get_id() as i32),
-                    bytes.as_ref().into(),
-                ));
+                match pumpkin_nbt::Nbt::from(nbt).try_write_unnamed() {
+                    Ok(bytes) => {
+                        client.try_send_packet(&CBlockEntityData::new(
+                            pos,
+                            VarInt(block_entity.get_id() as i32),
+                            bytes.as_ref().into(),
+                        ));
+                    }
+                    Err(error) => {
+                        tracing::error!(
+                            "Failed to serialize block entity resync at {pos:?}: {error}"
+                        );
+                    }
+                }
             }
         }
     }
@@ -4097,7 +4158,7 @@ impl Player {
         self.check_inventory_advancements();
         if self.tick_counter.load(Ordering::Relaxed) % 20 == 0 {
             if !self.living_entity.is_dead_or_dying()
-                && let Ok(mut pending) = self.pending_beacon_refunds.try_lock()
+                && let Ok(mut pending) = self.pending_item_refunds.try_lock()
             {
                 pending.retain_mut(|stack| {
                     self.inventory.insert_stack_anywhere(stack);
@@ -7566,6 +7627,7 @@ impl Player {
         // Stop elytra flight and reset sneaking when switching to spectator mode
         if gamemode == GameMode::Spectator {
             self.release_shoulders();
+            self.living_entity.clear_active_hand();
             let entity = self.get_entity();
             if entity.is_fall_flying() {
                 entity.set_fall_flying(false);
@@ -7831,10 +7893,10 @@ impl Player {
         ItemEntity::new_with_velocity(entity, item_stack, velocity, 40)
     }
 
-    fn refund_beacon_payment(&self, mut payment: ItemStack) {
-        let item = self.create_dropped_item(payment.clone());
+    pub(crate) fn drop_or_refund(&self, mut stack: ItemStack) {
+        let item = self.create_dropped_item(stack.clone());
         let world = self.world();
-        if world.fire_item_spawn_event(item.get_entity(), &payment)
+        if world.fire_item_spawn_event(item.get_entity(), &stack)
             && world.spawn_entity(Arc::new(item))
         {
             return;
@@ -7842,13 +7904,13 @@ impl Player {
 
         // Respawn can clear the inventory again before restoring health.
         if !self.living_entity.is_dead_or_dying() {
-            self.inventory.insert_stack_anywhere(&mut payment);
+            self.inventory.insert_stack_anywhere(&mut stack);
         }
-        if !payment.is_empty() {
-            self.pending_beacon_refunds
+        if !stack.is_empty() {
+            self.pending_item_refunds
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(payment);
+                .push(stack);
         }
     }
 
@@ -8583,7 +8645,7 @@ impl Player {
 
         // Spawn callbacks can close the player's current menu.
         if let Some(payment) = payment {
-            self.refund_beacon_payment(payment);
+            self.drop_or_refund(payment);
         }
     }
 
@@ -10041,11 +10103,12 @@ impl EntityBase for Player {
         self.write_shoulders(nbt);
         nbt.put_int("DataVersion", DATA_VERSION);
         let refunds = self
-            .pending_beacon_refunds
+            .pending_item_refunds
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.inventory.write_nbt(nbt);
         if !refunds.is_empty() {
+            // Keep the original key so existing beacon refunds survive upgrades.
             nbt.put(
                 "PumpkinBeaconRefunds",
                 NbtTag::List(
@@ -10182,7 +10245,7 @@ impl EntityBase for Player {
         self.read_shoulders(nbt);
         self.inventory.read_nbt_non_mut(nbt);
         *self
-            .pending_beacon_refunds
+            .pending_item_refunds
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = nbt
             .get_list("PumpkinBeaconRefunds")

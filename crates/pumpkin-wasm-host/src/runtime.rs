@@ -577,8 +577,7 @@ pub async fn on_unload(
             Box::pin(async move {
                 let plugin = guest_exports::<crate::Plugin>(&plugin_instance)?;
                 let context_res = guest.with(|mut store| store.data_mut().add(context))?;
-
-                // `own` handle: the guest frees it, no second delete here.
+                // The guest owns the context once lowered, including its destruction.
                 plugin.call_on_unload(&mut guest, context_res).await
             })
         })

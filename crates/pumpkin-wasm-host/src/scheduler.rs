@@ -235,8 +235,7 @@ fn run_task(server: &Arc<Server>, task: &ScheduledTask) {
                     let instance = guest_exports::<crate::Plugin>(&plugin_instance)?;
                     let server_resource =
                         guest.with(|mut store| store.data_mut().add(server_clone))?;
-                    // The handle is passed as `own`: the guest frees it. Deleting it again
-                    // here would destroy whatever resource reused the slot meanwhile.
+                    // The guest owns this resource and may drop it before reusing its slot.
                     instance
                         .call_handle_task(&mut guest, handler_id, server_resource)
                         .await

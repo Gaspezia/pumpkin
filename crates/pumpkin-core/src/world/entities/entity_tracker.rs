@@ -1225,12 +1225,7 @@ impl TrackedEntity {
             self.enqueue_java_pairing(client, viewer, data, None);
         }
         self.send_pairing_passengers(viewer, entity);
-        let vehicle = entity
-            .vehicle
-            .try_lock()
-            .ok()
-            .and_then(|v| v.as_ref()?.upgrade());
-        if let Some(vehicle) = vehicle {
+        if let Some(vehicle) = entity.get_vehicle() {
             self.send_pairing_passengers(viewer, vehicle.get_entity());
         }
     }
@@ -1381,7 +1376,11 @@ impl TrackedEntity {
             .is_some_and(|mut entries| entries.any(|(kind, id, _)| kind == action && id == uuid))
     }
 
-    pub(super) fn without_list_entry(data: Bytes, uuid: Uuid, action: u8) -> Option<Bytes> {
+    pub(in crate::world) fn without_list_entry(
+        data: Bytes,
+        uuid: Uuid,
+        action: u8,
+    ) -> Option<Bytes> {
         if !Self::player_list_entry(&data, uuid, action) {
             return Some(data);
         }
