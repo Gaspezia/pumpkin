@@ -840,6 +840,12 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - `server.world-exists(name) -> bool` (ajout seul) : monde charge ou dossier present. `has-world` ne voit que les mondes charges, et charger un nom inconnu cree un monde vide.
 - A redeclarer en `#[api]` au passage sur la 0.3.1 d'upstream (#5138). Proposable upstream : la reprise des reglages, oui ; le monde par defaut, a discuter.
 
+### Patch 99 : l'equipement d'un joueur cache ne part plus a l'arrivee
+
+- `spawn_java_player` envoyait a l'arrivant l'objet en main et l'armure de tous les joueurs, meme caches par un plugin ou hors de portee (Backlogs#500). Ce bloc est retire : l'equipement vient de l'appariement du suivi des entites, donc seulement a qui voit le joueur, y compris quand il redevient visible. L'autre sens passait deja par le suivi.
+- Test : `cargo test -p pumpkin-core --lib a_join_keeps_the_gear`.
+- Amont (`upstream/master` @ `7e06dabc2`) : pas corrige. Proposable upstream : oui.
+
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 
 Gaspezia/Backlogs#293. Fusion de `upstream/master` @ `3a28fa8db` (158 commits depuis `2285efe83`, dont #4606 « add v0.2 guest SDK » et #4609 « event devient une ressource ») dans `gaspezia` @ `98836825c`, par `git merge` comme `update.sh` (pas de rebase, pas de relecture des PR). `gaspezia` ne bouge pas tant que les 7 modes ne sont pas valides en staging.
