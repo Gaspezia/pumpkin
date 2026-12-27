@@ -944,6 +944,43 @@ Le test `uniform_light_is_sent_as_a_full_section` (patch 56) est retire : l'amon
 | 88 | Le paquet d'explosion 26.4 ne porte plus de recul : le client 26.4 le recoit par `CAddEntityMotion`, les plus anciens par `playerKnockback`. Meme choix pour le conducteur Java d'un vehicule. |
 | 90 | La main principale du joueur est ajoutee dans `send_pairing` (Java) et `send_bedrock_equipment` (Bedrock). |
 
+## Mise a jour du 2026-12-27 : Pumpkin 0.3.1 (branche `chore/pumpkin-0.3.1`)
+
+Fusion du tag `0.3.1+26.4.1-26.70` (`07c5eb107`) en quatre etapes. La derniere, upstream #5138,
+genere le WIT, les liaisons de l'hote et le SDK a partir des declarations `#[api]` de
+`crates/pumpkin-plugin-host/src/*.rs`. Une fonction ou un champ a nous s'ajoute donc LA
+(`#[api(since = "0.2.1")]`), puis :
+
+```bash
+cargo run -p pumpkin-codegen -- event-wit-sync   # regenere
+cargo run -p pumpkin-codegen -- api check        # verifie, comme la CI
+```
+
+Ne plus jamais editer a la main `crates/pumpkin-plugin-wit/v0.2/*.wit` ni les fichiers `generated`.
+
+- **Fonctions redeclarees** : `player` (`spawn-particles-data`, `hide-entity`, `show-entity`,
+  `launch-fireball`), `server` (`get-process-info`, `get/set-combat-mode`, `world-exists`,
+  `create-void-world`, `set-default-world`, `hold-logins`), `entity` (laisse, `get/set-owner`),
+  `mob` (`set-leash-holder`, `set/get-remove-when-far-away`), `world` (particules avec donnees,
+  `spawn-primed-tnt`, `spawn-firework`, `spawn-hidden-entity-with-uuid`), interface `mannequin`.
+- **Types deplaces** : `particle-data` et ses enregistrements vivent dans l'interface `world`
+  (`particles.wit` est genere depuis les donnees du jeu). Le module `particles` du SDK les
+  reexporte : le code des modes ne change pas. `combat-mode.legacy-1-8` s'ecrit `legacy18`,
+  meme nom Rust (`Legacy18`).
+- **Champs d'evenements** (`final-damage`, `health`, `owner-id`, `replacement`) : dans
+  l'enregistrement de base. Les « extensions » d'upstream refusent les evenements `selective` et
+  les ressources. Le generateur accepte en plus un `Option<ItemStack>` modifiable
+  (`events/conversion.rs`). `replacement` a `None` veut dire « il ne reste rien ».
+- **Correctifs de comportement gardes**, upstream ayant toujours le defaut : 12 (vitesse
+  diffusee), 13 (feu du cratere), 17 (tampon de `handle-generate-phase` libere deux fois ; les
+  autres cas sont couverts), 96 (regles de jeu par nom), armures annoncees en un seul paquet,
+  dialogues `peek`/`pop` envoyes comme `close`, gardes `can_see_entity` des paquets d'entite.
+- **Canne a peche (37)** : code d'upstream (#5318) repris, branche 1.8 remise par-dessus
+  (`tick_legacy`, touche a 0 degat).
+- **Doublons retires** : nos `get_map_hash` et `get_list_hash` de `pumpkin-data`.
+- `world/mod.rs` a ete decoupe upstream : nos ajouts ont suivi dans `info.rs`, `broadcast/`,
+  `effects/` et `explosion/`.
+
 ## CI du fork
 
 - Jenkins (job `Pumpkin`, multibranch) : construit `gaspezia` (image `pumpkin:<sha>` + `pumpkin:gaspezia`) et, depuis le 2026-12-07, `gaspezia-next` (image `pumpkin:<sha>` seule). Filtre de branches du job : `gaspezia|gaspezia-next`.

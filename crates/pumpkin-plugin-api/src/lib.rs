@@ -55,19 +55,7 @@ pub mod worldgen;
     missing_docs
 )]
 pub mod wit {
-    wit_bindgen::generate!({
-        path: "../pumpkin-plugin-wit/v0.2",
-        world: "plugin",
-        pub_export_macro: true,
-        additional_type_attributes: {
-            "pumpkin:plugin/uuid@0.2.1/uuid": [#[derive(PartialEq, Eq, Hash)]],
-        },
-        chainable_methods: [
-            "pumpkin:plugin/command@0.2.1#command",
-            "pumpkin:plugin/command@0.2.1#command-node",
-            "pumpkin:plugin/text@0.2.1#text-component"
-        ]
-    });
+    include!("generated/bindings.rs");
 }
 
 /// Host interfaces, with the async and synchronous functions the WIT declares
@@ -81,6 +69,14 @@ pub mod command {
     };
 }
 
+/// Particles, and the data some of them carry.
+pub mod particles {
+    pub use crate::wit::pumpkin::plugin::particles::*;
+    pub use crate::wit::pumpkin::plugin::world::{
+        BlockStateData, ColorData, DustData, DustTransitionData, ParticleData,
+    };
+}
+
 pub use wit::pumpkin::plugin::{
     advancement as advancement_wit, bedrock_packets, block_entity, boss_bar,
     command as command_wit, common,
@@ -90,9 +86,9 @@ pub use wit::pumpkin::plugin::{
     entity_statuses as entity_statuses_wit,
     entity_types::EntityType,
     event as events_wit, game_events as game_events_wit, gui, i18n, inventory as inventory_wit,
-    ipc, item_stack, java_dialogs, java_packets, particles, permission, player,
-    potions as potions_wit, recipe as recipe_wit, scoreboard, screens as screens_wit, server,
-    statistics as statistics_wit, uuid, world,
+    ipc, item_stack, java_dialogs, java_packets, permission, player, potions as potions_wit,
+    recipe as recipe_wit, scoreboard, screens as screens_wit, server, statistics as statistics_wit,
+    uuid, world,
 };
 
 // Convenience re-exports of commonly-used plugin types so plugin authors can

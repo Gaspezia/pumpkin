@@ -244,7 +244,12 @@ impl FishingBobberEntity {
         let delta = player.get_entity().pos.load() - self.entity.pos.load();
         // Vanilla `pullEntity` skips entities whose movement the client owns.
         if !hooked.is_client_authoritative() {
-            hooked.get_entity().add_velocity(delta * 0.1);
+            let mut pull = delta * 0.1;
+            if super::is_legacy(&self.entity) {
+                // 1.8 `handleHookRetraction` also lifts what it reels in.
+                pull.y += delta.length().sqrt() * 0.08;
+            }
+            hooked.get_entity().add_velocity(pull);
         }
         if let Some(item) = hooked.get_item_entity() {
             let caught = item

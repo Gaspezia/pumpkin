@@ -5811,16 +5811,16 @@ impl EntityBase for LivingEntity {
                         crate::plugin::api::events::player::player_item_consume::PlayerItemConsumeEvent::new(
                             player_arc,
                             item.item.registry_key.to_string(),
-                            Some(replacement.clone()),
+                            (!replacement.is_empty()).then(|| replacement.clone()),
                         );
                     consume_event = server.plugin_manager.fire_blocking(&server, consume_event);
                     if consume_event.cancelled {
                         // Nothing is consumed: no effect, the item stays where it is.
                         consume_cancelled = true;
                     }
-                    if let Some(chosen) = consume_event.replacement {
-                        replacement = chosen;
-                    }
+                    replacement = consume_event
+                        .replacement
+                        .unwrap_or_else(|| ItemStack::EMPTY.clone());
                 }
 
                 // Consume item

@@ -834,22 +834,6 @@ impl<'a> Explosion<'a> {
         } else {
             1.0
         };
-        let event = server.plugin_manager.fire_blocking(
-            &server,
-            self.entity_explode_event(world, source, yield_rate, blocks),
-        );
-        (!event.cancelled).then_some(event.affected_blocks)
-    }
-
-    /// The plugin event of an explosion with a source. The credited owner is set whether or not
-    /// the explosion touches blocks (a fireball with `mobGriefing` off still has a shooter).
-    pub(crate) fn entity_explode_event(
-        &self,
-        world: &Arc<World>,
-        source: &dyn EntityBase,
-        yield_rate: f32,
-        blocks: Vec<BlockPos>,
-    ) -> crate::plugin::api::events::entity::entity_explode::EntityExplodeEvent {
         let mut event = crate::plugin::api::events::entity::entity_explode::EntityExplodeEvent::new(
             world.clone(),
             source.get_entity().entity_id,
@@ -857,10 +841,16 @@ impl<'a> Explosion<'a> {
             yield_rate,
             blocks,
         );
-        event.owner_id = self
-            .indirect_source()
-            .map(|owner| owner.get_entity().entity_id);
-        event
+        event.owner_id = self.explode_event_owner();
+        let event = server.plugin_manager.fire_blocking(&server, event);
+        (!event.cancelled).then_some(event.affected_blocks)
+    }
+
+    /// The entity the plugin event credits. Set whether or not the explosion touches blocks (a
+    /// fireball with `mobGriefing` off still has a shooter).
+    pub(crate) fn explode_event_owner(&self) -> Option<i32> {
+        self.indirect_source()
+            .map(|owner| owner.get_entity().entity_id)
     }
 
     fn fire_block_explode_event(

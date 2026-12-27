@@ -522,8 +522,10 @@ async fn explosion_event_carries_the_owner_even_when_it_touches_no_blocks() {
         .with_source(fireball.as_ref())
         .with_indirect_source(Some(owner.clone()));
     assert!(!explosion.touches_blocks());
-    let event = explosion.entity_explode_event(&world, fireball.as_ref(), 1.0, Vec::new());
-    assert_eq!(event.owner_id, Some(owner.get_entity().entity_id));
+    assert_eq!(
+        explosion.explode_event_owner(),
+        Some(owner.get_entity().entity_id)
+    );
     world.level.shutdown().await;
 }
 

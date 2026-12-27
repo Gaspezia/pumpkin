@@ -10,7 +10,7 @@ on:
       rust_toolchain_version:
         description: Rust toolchain version to use
         required: false
-        default: 1.100.0
+        default: stable
         type: string
       release_lto:
         description: LTO mode for the release builds (off, thin or fat)
@@ -34,10 +34,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: "2"
-  # Pinned until Pumpkin-MC/Pumpkin#4743 is picked up (lints added in Rust 1.101).
-  CI_RUST_TOOLCHAIN_VER: ${{ inputs.rust_toolchain_version || '1.100.0' }}
-  # rust-toolchain.toml says `stable` and would win over `rustup default`.
-  RUSTUP_TOOLCHAIN: ${{ inputs.rust_toolchain_version || '1.100.0' }}
+  CI_RUST_TOOLCHAIN_VER: ${{ inputs.rust_toolchain_version || 'stable' }}
   RUSTFLAGS: "-Dwarnings"
 
 jobs:
@@ -58,6 +55,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
+      - run: python -B .github/scripts/test_ci_packages.py
       - name: Select affected packages
         id: plan
         env:
@@ -111,6 +109,16 @@ jobs:
           sudo mkswap /swapfile2
           sudo swapon /swapfile2
           free -m
+      - name: Check generated plugin contracts and SDK
+        if: needs.prepare.outputs.should_check_wit == 'true'
+        run: cargo run --locked -p pumpkin-codegen -- api check
+      # Core and host callers are parsed as source, outside the compiler's Cargo dependencies.
+      - name: Check plugin event dispatch coverage
+        if: >-
+          (contains(fromJSON(needs.prepare.outputs.affected_packages), 'pumpkin-core') ||
+          contains(fromJSON(needs.prepare.outputs.affected_packages), 'pumpkin-wasm-host')) &&
+          !contains(fromJSON(needs.prepare.outputs.affected_packages), 'pumpkin-api-compiler')
+        run: cargo test --locked -p pumpkin-api-compiler coverage::tests::dispatch_inventory
       - name: Clippy affected packages
         env:
           CARGO_BUILD_JOBS: "2"
@@ -145,11 +153,31 @@ jobs:
       - uses: bytecodealliance/actions/wasm-tools/setup@v1
       - name: Generate bindings and validate WIT packages
         run: |
-          for version in v0.2; do
+          for package in crates/pumpkin-plugin-wit/v*/; do
+            version=$(basename "$package")
             wit-bindgen rust "crates/pumpkin-plugin-wit/$version" --out-dir "$RUNNER_TEMP/bindings-$version"
+            wit-bindgen c "crates/pumpkin-plugin-wit/$version" --out-dir "$RUNNER_TEMP/c-bindings-$version"
+            wit-bindgen go "crates/pumpkin-plugin-wit/$version" --out-dir "$RUNNER_TEMP/go-bindings-$version"
             wasm-tools component wit "crates/pumpkin-plugin-wit/$version" --wasm -o "$RUNNER_TEMP/pumpkin-$version.wasm"
             wasm-tools validate "$RUNNER_TEMP/pumpkin-$version.wasm"
           done
+
+  plugin_compatibility:
+    name: Plugin compatibility (${{ matrix.scenario }})
+    needs: prepare
+    if: needs.prepare.outputs.should_check_wit == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [released]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # released.py builds a guest from the original release commit.
+          fetch-depth: 0
+      - run: rustup target add wasm32-wasip3
+      - run: python3 tools/pumpkin-api-compiler/tests/${{ matrix.scenario }}.py
 
   worldgen_c_headers:
     name: Check worldgen C header parity
@@ -254,6 +282,8 @@ jobs:
       - run: cargo install cargo-ndk
       - name: Build Android test binaries before starting the emulator
         run: cargo ndk -t x86_64 test --workspace --no-run
+      - name: Test code generators on the host with access to the source tree and rustfmt
+        run: cargo test --locked -p pumpkin-api-compiler -p pumpkin-codegen
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -270,7 +300,7 @@ jobs:
           emulator-options: -no-snapshot-load -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: |
             adb push assets /data/local/tmp/
-            cargo ndk -t x86_64 test --workspace
+            cargo ndk -t x86_64 test --workspace --exclude pumpkin-api-compiler --exclude pumpkin-codegen
 
   build_pull_request:
     name: Build affected packages
