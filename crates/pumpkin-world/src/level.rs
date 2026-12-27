@@ -58,6 +58,7 @@ pub type SyncEntityChunk = Arc<ChunkEntityData>;
 /// immediately before it is persisted or unloaded.
 pub trait ChunkSaveHook: Send + Sync {
     fn before_chunk_save(&self, chunk: &ChunkData, unloading: bool);
+    fn before_world_save(&self) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +131,7 @@ pub struct Level {
     tasks: TaskTracker,
     pub rt_handle: OnceLock<tokio::runtime::Handle>,
     pub chunk_system_tasks: TaskTracker,
+    pub(crate) generation_stopped: CancellationToken,
     /// Notification that interrupts tasks for shutdown
     pub cancel_token: CancellationToken,
 
@@ -415,10 +417,6 @@ impl Level {
         crate::chunk::io::init_io_pool(level_config.chunk_io_threads);
         let level_folder = Arc::new(folder);
 
-        if let Some(cache) = world_gen.global_structure_cache() {
-            cache.ensure_strongholds_generated();
-        }
-
         let chunk_saver = match &level_config.chunk {
             ChunkConfig::Linear => Arc::new(ChunkSaver::Linear(ChunkFileManager::new(()))),
             ChunkConfig::Anvil(config) => {
@@ -471,6 +469,7 @@ impl Level {
             tasks: TaskTracker::new(),
             rt_handle,
             chunk_system_tasks: TaskTracker::new(),
+            generation_stopped: CancellationToken::new(),
             cancel_token: CancellationToken::new(),
             shut_down_chunk_system: AtomicBool::new(false),
             should_save: AtomicBool::new(false),
@@ -552,6 +551,12 @@ impl Level {
         } else {
             None
         }
+    }
+
+    /// Waits for all generation workers to exit after shutdown, including jobs
+    /// that outlast the scheduler's bounded wait. This does not initiate shutdown.
+    pub async fn wait_for_generation_shutdown(&self) {
+        self.generation_stopped.cancelled().await;
     }
 
     pub async fn shutdown(&self) {

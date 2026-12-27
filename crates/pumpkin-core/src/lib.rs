@@ -64,6 +64,8 @@ pub mod net;
 pub mod plugin;
 pub mod server;
 pub mod telemetry;
+#[cfg(test)]
+mod test_support;
 pub mod update_checker;
 pub mod world;
 
@@ -250,6 +252,7 @@ pub async fn serve_java_connection(server: Arc<Server>, mut pending: PendingConn
         PacketHandlerResult::ReadyToPlay(profile, config) => {
             let mut java_client =
                 JavaClient::from_pending(pending, profile.clone(), config.clone());
+            java_client.spawn_pending.store(true, Ordering::Release);
             java_client.start_outgoing_packet_task();
 
             if let Some((player, world)) = server.add_player(
@@ -258,22 +261,25 @@ pub async fn serve_java_connection(server: Arc<Server>, mut pending: PendingConn
                 Some(config),
             ) {
                 if let ClientPlatform::Java(client) = player.client.as_ref() {
-                    client.set_player(player.clone());
-                }
-                world
-                    .spawn_java_player(&server.basic_config, &player, &server)
-                    .await;
-                player.finish_joining();
-
-                if let ClientPlatform::Java(client) = player.client.as_ref() {
-                    client.progress_player_packets(&player, &server).await;
+                    let spawn = async {
+                        let spawned = world
+                            .spawn_java_player(&server.basic_config, &player, &server)
+                            .await;
+                        player.finish_joining();
+                        spawned
+                    };
+                    client.progress_with_spawn(&player, &server, spawn).await;
+                    // A join cut short (timeout, disconnect) no longer holds its world.
+                    player.finish_joining();
 
                     // Close when done
                     client.close();
                     client.await_tasks().await;
                 }
                 player.remove().await;
-                player.save_on_disconnect(&server).await;
+                if player.client.can_save_player_data() {
+                    player.save_on_disconnect(&server).await;
+                }
                 // Unregister last: a login that waits for this player to disappear (see
                 // `receive_velocity_plugin_response`) must then read the final saved data.
                 server.remove_player(&player);

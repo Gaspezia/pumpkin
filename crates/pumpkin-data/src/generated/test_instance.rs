@@ -189,6 +189,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:daylight_detector_normal_and_inverted_signal" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/daylight_detector_normal_and_inverted_signal.json"
         )),
+        "pumpkin:decorated_pot_contents" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/decorated_pot_contents.json"
+        )),
         "pumpkin:detector_rail_activates_on_chest_minecart" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/detector_rail_activates_on_chest_minecart.json"
         )),
@@ -447,6 +450,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "pumpkin:mining_snow_layers_drops_loot" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/mining_snow_layers_drops_loot.json"
         )),
+        "pumpkin:mob_walks_through_open_door" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/mob_walks_through_open_door.json"
+        )),
         "pumpkin:note_block_instrument_and_power" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/note_block_instrument_and_power.json"
         )),
@@ -524,6 +530,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         )),
         "pumpkin:polished_blackstone_button_20_tick_pulse" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/polished_blackstone_button_20_tick_pulse.json"
+        )),
+        "pumpkin:potent_sulfur" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/potent_sulfur.json"
         )),
         "pumpkin:powered_rail_bidirectional_boost_from_center" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/powered_rail_bidirectional_boost_from_center.json"
@@ -776,6 +785,9 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         )),
         "pumpkin:scaffolding_distance_and_collapse" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/scaffolding_distance_and_collapse.json"
+        )),
+        "pumpkin:scoreboard_automatic_criteria" => Some(include_str!(
+            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/scoreboard_automatic_criteria.json"
         )),
         "pumpkin:shearing_tool_loot_and_item_events" => Some(include_str!(
             "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/shearing_tool_loot_and_item_events.json"
@@ -1127,6 +1139,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:creaking_accepts_protected_hits",
         "pumpkin:creeper_should_run_from_cat",
         "pumpkin:daylight_detector_normal_and_inverted_signal",
+        "pumpkin:decorated_pot_contents",
         "pumpkin:detector_rail_activates_on_chest_minecart",
         "pumpkin:detector_rail_minecart",
         "pumpkin:detector_rail_powers_adjacent_powered_rail",
@@ -1213,6 +1226,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:minecart_dismounts_beside_its_motion",
         "pumpkin:mining_infested_stone_releases_silverfish",
         "pumpkin:mining_snow_layers_drops_loot",
+        "pumpkin:mob_walks_through_open_door",
         "pumpkin:note_block_instrument_and_power",
         "pumpkin:note_block_instruments_bone_iron_soul_pumpkin",
         "pumpkin:note_block_instruments_clay_gold_wool_ice",
@@ -1239,6 +1253,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:placement_replaces_like_vanilla",
         "pumpkin:polar_bear_cub_defense_and_target_lifecycle",
         "pumpkin:polished_blackstone_button_20_tick_pulse",
+        "pumpkin:potent_sulfur",
         "pumpkin:powered_rail_bidirectional_boost_from_center",
         "pumpkin:powered_rail_deenergizes_beyond_8_blocks",
         "pumpkin:powered_rail_propagation",
@@ -1323,6 +1338,7 @@ pub const fn all_test_instance_names() -> &'static [&'static str] {
         "pumpkin:referenced_environment",
         "pumpkin:refused_hits_on_a_player",
         "pumpkin:scaffolding_distance_and_collapse",
+        "pumpkin:scoreboard_automatic_criteria",
         "pumpkin:shearing_tool_loot_and_item_events",
         "pumpkin:shelf_reconnects_on_waterlogging",
         "pumpkin:shelf_swaps_hotbar",
