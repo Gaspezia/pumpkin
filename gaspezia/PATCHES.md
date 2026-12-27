@@ -835,6 +835,7 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - `server.create-void-world(name) -> result<world>` (ajout seul) : comme `create-world`, mais un dossier sans reglages de generation recoit ceux d'un monde plat d'air (`worlds::load` de gapi-rs). Des reglages presents sont conserves tels quels.
 - Fichiers : `pumpkin-core` (`server/mod.rs`, `world/mod.rs`, `entity/player.rs`, `lib.rs`), `pumpkin-wasm-host` (`server.rs`, `bindings.rs`), WIT v0.2 `server.wit`.
 - Tests : `cargo test -p pumpkin-core --lib default_world_tests`.
+- Arrivee et dechargement ne se croisent plus : un transfert revalide le monde d'arrivee apres ses evenements et le garde jusqu'a l'inscription du joueur ; `unload-world` refuse un monde deja en cours de dechargement ; une connexion refusee libere son monde aussitot. `create-void-world` reprend le seed du `level.dat` du dossier s'il en a un.
 - A redeclarer en `#[api]` au passage sur la 0.3.1 d'upstream (#5138). Proposable upstream : la reprise des reglages, oui ; le monde par defaut, a discuter.
 
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)

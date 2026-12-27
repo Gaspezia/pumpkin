@@ -6251,6 +6251,16 @@ impl Player {
                 if !new_world.can_enter_chunk(self, position).await {
                     return false;
                 }
+                // An unload may have started while the events ran. The guard keeps the
+                // destination loaded until the player is in its list.
+                let _arrival = if Arc::ptr_eq(&current_world, &new_world) {
+                    None
+                } else {
+                    let Some(arrival) = server.enter_world(&new_world) else {
+                        return false;
+                    };
+                    Some(arrival)
+                };
                 // Another transfer may have taken the player out of `current_world`
                 // while the events ran; then this one must leave its links alone.
                 if !Arc::ptr_eq(&self.living_entity.entity.world.load(), &current_world)

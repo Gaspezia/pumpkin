@@ -848,10 +848,15 @@ impl Server {
         }
         if read_world_gen_settings(&path).is_none() {
             let primary = self.level_info.load();
+            // A level.dat without generation settings still says which seed the folder has.
+            let seed = self.level_info_for_root(&path)?.map_or_else(
+                || primary.world_gen_settings.seed,
+                |info| info.load().world_gen_settings.seed,
+            );
             write_world_gen_settings(
                 &path,
                 &WorldGenSettings {
-                    seed: primary.world_gen_settings.seed,
+                    seed,
                     dimensions: void_dimensions(),
                 },
                 primary.data_version,
@@ -1109,6 +1114,9 @@ impl Server {
                 && Arc::ptr_eq(first_world, &world_to_unload)
             {
                 return Err("Cannot unload the primary/default world".to_string());
+            }
+            if world_to_unload.unloading.load(Ordering::Relaxed) {
+                return Err(format!("World '{name}' is already being unloaded"));
             }
 
             // A player still joining is counted twice once listed, which only matters here as
@@ -1418,6 +1426,7 @@ impl Server {
                 if !self.admit_player(&world, &player) {
                     player.kick(DisconnectReason::Shutdown, &TextComponent::text("Server stopped"));
                     player.client.clear_player();
+                    player.finish_joining();
                     return None;
                 }
                 Some({
@@ -1459,6 +1468,7 @@ impl Server {
             'cancelled: {
                 player.kick(DisconnectReason::Kicked, &event.kick_message);
                 player.client.clear_player();
+                player.finish_joining();
                 None
             }
         }}
@@ -1617,12 +1627,27 @@ impl Server {
     }
 
     /// Adds the player to `world` unless shutdown already closed admission.
+    /// Counts an arrival in `world` for as long as the guard lives, which keeps the world
+    /// loaded. `None` once the world is being unloaded.
+    pub(crate) fn enter_world(&self, world: &Arc<World>) -> Option<JoiningPlayer> {
+        let _entry = self
+            .world_entry
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (!world.unloading.load(Ordering::Relaxed)).then(|| JoiningPlayer::new(world.clone()))
+    }
+
     pub(crate) fn admit_player(&self, world: &World, player: &Arc<Player>) -> bool {
         let closed = self
             .admission_closed
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        !*closed && world.add_player(player).is_ok()
+        // Held while the player is listed: an unload can't start in between.
+        let _entry = self
+            .world_entry
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        !*closed && !world.unloading.load(Ordering::Relaxed) && world.add_player(player).is_ok()
     }
 
     pub(crate) fn has_scoreboard_recipient(&self, player: &Player) -> bool {
@@ -3176,6 +3201,152 @@ mod default_world_tests {
             &first
         ));
         assert_eq!(server.worlds.load().len(), 1);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    use crate::plugin::api::events::player::{
+        player_change_world::PlayerChangeWorldEvent, player_login::PlayerLoginEvent,
+    };
+    use crate::plugin::{BoxFuture, Cancellable, EventPriority, EventRwHandler};
+    use pumpkin_world::world_info::{WorldInfoWriter, anvil::AnvilLevelInfo};
+
+    /// Unloads the arena while a transfer towards it is running its events.
+    struct UnloadArena;
+    impl EventRwHandler<PlayerChangeWorldEvent> for UnloadArena {
+        fn handle<'a>(
+            &'a self,
+            server: &'a Arc<Server>,
+            _event: &'a mut PlayerChangeWorldEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let _ = server.unload_world("arena").await;
+            })
+        }
+    }
+
+    /// Disconnects the player while their transfer is running its events.
+    struct Disconnect;
+    impl EventRwHandler<PlayerChangeWorldEvent> for Disconnect {
+        fn handle<'a>(
+            &'a self,
+            server: &'a Arc<Server>,
+            event: &'a mut PlayerChangeWorldEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if let ClientPlatform::Java(client) = event.player.client.as_ref() {
+                    client.close();
+                }
+                event.player.remove().await;
+                server.remove_player(&event.player);
+            })
+        }
+    }
+
+    /// Refuses a login while keeping the refused player alive.
+    struct Refuse(std::sync::Mutex<Vec<Arc<Player>>>);
+    impl EventRwHandler<PlayerLoginEvent> for Refuse {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut PlayerLoginEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(event.player.clone());
+                event.set_cancelled(true);
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_transfer_into_a_world_unloaded_by_its_events_is_refused() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let old = default_world(&server)?;
+        let (player, _world, _peer) = log_in(&server, uuid::Uuid::new_v4())?;
+        player.finish_joining();
+        let arena = map(&server);
+        server
+            .plugin_manager
+            .register_blocking(Arc::new(UnloadArena), EventPriority::Normal, None);
+
+        player
+            .teleport_world(arena.clone(), Vector3::new(0.5, 80.0, 0.5), None, None)
+            .await;
+
+        assert!(server.get_world_by_name("arena").is_none());
+        assert!(Arc::ptr_eq(&player.world(), &old));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_disconnect_in_the_middle_of_an_arrival_releases_the_world() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let (player, _world, _peer) = log_in(&server, uuid::Uuid::new_v4())?;
+        player.finish_joining();
+        let arena = map(&server);
+        server
+            .plugin_manager
+            .register_blocking(Arc::new(Disconnect), EventPriority::Normal, None);
+
+        player
+            .teleport_world(arena.clone(), Vector3::new(0.5, 80.0, 0.5), None, None)
+            .await;
+
+        assert_eq!(arena.joining.load(Ordering::Acquire), 0);
+        assert!(arena.players.load().is_empty());
+        server.unload_world("arena").await?;
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_world_being_unloaded_is_not_unloaded_twice() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let arena = map(&server);
+        arena.unloading.store(true, Ordering::Relaxed);
+        assert!(server.unload_world("arena").await.is_err());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_login_releases_its_world_at_once() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = default_world(&server)?;
+        let refused = Arc::new(Refuse(std::sync::Mutex::new(Vec::new())));
+        server
+            .plugin_manager
+            .register_blocking(refused.clone(), EventPriority::Normal, None);
+
+        assert!(log_in(&server, uuid::Uuid::new_v4()).is_err());
+
+        assert_eq!(world.joining.load(Ordering::Acquire), 0);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_void_world_keeps_the_seed_of_its_level_dat() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let dated = server.basic_config.get_world_path().join("dated");
+        std::fs::create_dir_all(&dated)?;
+        let data =
+            pumpkin_world::world_info::LevelData::default(pumpkin_util::world_seed::Seed(42));
+        AnvilLevelInfo.write_world_info(&data, &dated)?;
+        std::fs::remove_dir_all(dated.join("data"))?;
+
+        let world = server.try_create_void_world("dated".into())?;
+
+        assert_eq!(world.level.seed.0, 42);
         server.shutdown().await;
         Ok(())
     }
