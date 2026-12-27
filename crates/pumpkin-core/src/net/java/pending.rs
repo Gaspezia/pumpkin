@@ -426,6 +426,27 @@ impl PendingConnection {
         }
     }
 
+    /// Waits out a login hold ([`Server::hold_logins`]), before anything that depends on the
+    /// default world. `false` once the connection is over: it left, or it was held too long.
+    pub(crate) async fn pass_login_hold(&mut self, server: &Server) -> bool {
+        let released = tokio::select! {
+            released = server.wait_for_login_release() => Some(released),
+            () = self.network_reader.closed() => None,
+            () = self.close_token.cancelled() => None,
+        };
+        match released {
+            Some(Ok(())) => true,
+            Some(Err(message)) => {
+                self.kick(message).await;
+                false
+            }
+            None => {
+                self.close();
+                false
+            }
+        }
+    }
+
     pub async fn handle_login_sequence(&mut self, server: &Arc<Server>) -> PacketHandlerResult {
         if server.advanced_config.networking.proxy.enabled
             && server.advanced_config.networking.proxy.haproxy.enabled
@@ -659,6 +680,9 @@ impl PendingConnection {
                 };
                 let config = self.config.clone().unwrap_or_default();
                 self.connection_state.store(ConnectionState::Play);
+                if !self.pass_login_hold(server).await {
+                    return Ok(Some(PacketHandlerResult::Stop));
+                }
                 if let Some(reason) = can_not_join(&profile, &self.address, server).await {
                     self.kick(reason).await;
                     Ok(Some(PacketHandlerResult::Stop))

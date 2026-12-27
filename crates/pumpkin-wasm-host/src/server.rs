@@ -212,6 +212,21 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
         Ok(server.get_world_by_name(&name).is_some())
     }
 
+    fn hold_logins(
+        &mut self,
+        _rep: Resource<Server>,
+        timeout_millis: u32,
+        message: Resource<pumpkin::plugin::text::TextComponent>,
+    ) -> wasmtime::Result<()> {
+        let server = self.require_server()?.clone();
+        let message = self.take(message)?;
+        server.hold_logins(
+            std::time::Duration::from_millis(timeout_millis.into()),
+            message,
+        );
+        Ok(())
+    }
+
     fn set_default_world(
         &mut self,
         _rep: Resource<Server>,

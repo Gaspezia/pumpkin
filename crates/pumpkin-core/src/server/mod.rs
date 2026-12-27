@@ -156,6 +156,13 @@ impl Drop for JoiningPlayer {
     }
 }
 
+/// What a plugin asked for with [`Server::hold_logins`].
+#[derive(Clone)]
+struct LoginHold {
+    timeout: Duration,
+    message: TextComponent,
+}
+
 /// Represents a Minecraft server instance.
 #[repr(C)]
 pub struct Server {
@@ -199,6 +206,8 @@ pub struct Server {
     world_creation: std::sync::Mutex<()>,
     /// Orders logins choosing a world against changes of the default world and unloads.
     world_entry: std::sync::RwLock<()>,
+    /// Set while new connections wait for the default world to be chosen.
+    login_hold: tokio::sync::watch::Sender<Option<LoginHold>>,
     metadata_save: std::sync::Mutex<()>,
     /// All the dimensions that exist on the server.
     pub dimensions: Vec<Dimension>,
@@ -474,6 +483,7 @@ impl Server {
             transit_epoch: std::sync::atomic::AtomicU64::new(0),
             world_creation: std::sync::Mutex::default(),
             world_entry: std::sync::RwLock::default(),
+            login_hold: tokio::sync::watch::Sender::default(),
             metadata_save: std::sync::Mutex::default(),
             dimensions,
             command_dispatcher,
@@ -1065,6 +1075,25 @@ impl Server {
             .then(|| Arc::clone(first))
     }
 
+    /// Holds every new connection, before its world is chosen, until [`Self::set_default_world`]
+    /// succeeds. A connection still held after `timeout` is refused with `message`.
+    pub fn hold_logins(&self, timeout: Duration, message: TextComponent) {
+        self.login_hold
+            .send_replace(Some(LoginHold { timeout, message }));
+    }
+
+    /// Waits until logins are not held. `Err` carries the refusal of a hold that lasted too long.
+    pub(crate) async fn wait_for_login_release(&self) -> Result<(), TextComponent> {
+        let mut hold = self.login_hold.subscribe();
+        let Some(LoginHold { timeout, message }) = hold.borrow_and_update().clone() else {
+            return Ok(());
+        };
+        match tokio::time::timeout(timeout, hold.wait_for(Option::is_none)).await {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(message),
+        }
+    }
+
     /// Makes a loaded overworld the default one, `worlds.first()`: players join and respawn
     /// there, and the former default can be unloaded once empty. Players already in the
     /// former default stay there until they are moved or die.
@@ -1089,6 +1118,7 @@ impl Server {
             return Err(format!("World '{name}' is being unloaded"));
         }
         if Arc::ptr_eq(&previous, &world) {
+            self.login_hold.send_replace(None);
             return Ok(());
         }
         previous.replaced_as_default.store(true, Ordering::Relaxed);
@@ -1098,6 +1128,7 @@ impl Server {
             new_list.extend(list.iter().filter(|w| !Arc::ptr_eq(w, &world)).cloned());
             new_list
         });
+        self.login_hold.send_replace(None);
         Ok(())
     }
 
@@ -2915,6 +2946,7 @@ mod default_world_tests {
     use super::{Arc, Dimension, Ordering, Server};
     use crate::entity::ai::test_support::{java_sound_recipient, server};
     use crate::entity::player::Player;
+    use crate::net::PacketHandlerResult;
     use crate::net::{
         ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig,
         java::{JavaClient, pending::PendingConnection},
@@ -2923,10 +2955,14 @@ mod default_world_tests {
     use arc_swap::ArcSwap;
     use pumpkin_data::Block;
     use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
-    use pumpkin_protocol::ConnectionState;
+    use pumpkin_protocol::java::server::config::SAcknowledgeFinishConfig;
+    use pumpkin_protocol::packet::MultiVersionJavaPacket;
+    use pumpkin_protocol::{ConnectionState, RawPacket};
     use pumpkin_util::math::vector2::Vector2;
     use pumpkin_util::math::vector3::Vector3;
+    use pumpkin_util::text::TextComponent;
     use pumpkin_world::chunk::ChunkData;
+    use std::time::Duration;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -3347,6 +3383,132 @@ mod default_world_tests {
         let world = server.try_create_void_world("dated".into())?;
 
         assert_eq!(world.level.seed.0, 42);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    /// A client that has just acknowledged the end of the configuration, the last step
+    /// before its world is chosen.
+    fn configured(
+        server: &Arc<Server>,
+    ) -> Result<(tokio::task::JoinHandle<bool>, tokio::io::DuplexStream), Box<dyn std::error::Error>>
+    {
+        let (transport, peer) = tokio::io::duplex(1 << 20);
+        let (read, write) = tokio::io::split(transport);
+        let mut pending = PendingConnection::from_transport(
+            Box::new(read),
+            Box::new(write),
+            "127.0.0.1:25565".parse()?,
+            0,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(server),
+        );
+        pending.gameprofile = Some(GameProfile {
+            id: uuid::Uuid::new_v4(),
+            name: "Waiting".into(),
+            properties: ArcSwap::from_pointee(vec![]),
+            profile_actions: None,
+        });
+        pending.connection_state.store(ConnectionState::Config);
+        pending.finish_config_sent = true;
+        let packet = RawPacket {
+            id: SAcknowledgeFinishConfig::to_id(pending.version.load()),
+            payload: Vec::new().into(),
+        };
+        let server = server.clone();
+        // `true` once the connection is let through to the choice of its world.
+        let join = tokio::spawn(async move {
+            matches!(
+                pending.handle_packet(&server, &packet).await,
+                Ok(Some(PacketHandlerResult::ReadyToPlay(..)))
+            )
+        });
+        Ok((join, peer))
+    }
+
+    async fn still_waiting(join: &tokio::task::JoinHandle<bool>) -> bool {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        !join.is_finished()
+    }
+
+    async fn outcome(
+        join: tokio::task::JoinHandle<bool>,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        Ok(tokio::time::timeout(Duration::from_secs(5), join).await??)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn held_logins_go_on_once_the_default_world_is_chosen() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        server.hold_logins(Duration::from_secs(60), TextComponent::text("no map"));
+        let (first, _first_peer) = configured(&server)?;
+        let (second, _second_peer) = configured(&server)?;
+        assert!(still_waiting(&first).await);
+        map(&server);
+        assert!(still_waiting(&second).await);
+
+        server.set_default_world("arena")?;
+
+        assert!(outcome(first).await?);
+        assert!(outcome(second).await?);
+        let (late, _late_peer) = configured(&server)?;
+        assert!(outcome(late).await?);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn choosing_the_current_default_world_releases_the_held_logins() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let name = default_world(&server)?.get_world_name().to_string();
+        server.hold_logins(Duration::from_secs(60), TextComponent::text("no map"));
+        let (join, _peer) = configured(&server)?;
+        assert!(still_waiting(&join).await);
+
+        server.set_default_world(&name)?;
+
+        assert!(outcome(join).await?);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_login_held_too_long_is_refused_with_the_message() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        server.hold_logins(
+            Duration::from_millis(500),
+            TextComponent::text("the map is late"),
+        );
+        let (join, mut peer) = configured(&server)?;
+
+        assert!(!outcome(join).await?);
+
+        let mut sent = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::io::AsyncReadExt::read_to_end(&mut peer, &mut sent),
+        )
+        .await??;
+        assert!(sent.windows(15).any(|bytes| bytes == b"the map is late"));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_held_login_that_leaves_ends_at_once() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        server.hold_logins(Duration::from_secs(60), TextComponent::text("no map"));
+        let (join, peer) = configured(&server)?;
+        assert!(still_waiting(&join).await);
+
+        drop(peer);
+
+        assert!(!outcome(join).await?);
+        assert_eq!(default_world(&server)?.joining.load(Ordering::Acquire), 0);
         server.shutdown().await;
         Ok(())
     }
