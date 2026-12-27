@@ -2757,7 +2757,8 @@ mod tests {
             .store(true, std::sync::atomic::Ordering::Relaxed);
 
         let pump = chunk.internal_to_pump_bytes().expect("chunk serializes");
-        for bytes in [pump, chunk.internal_to_bytes()] {
+        let vanilla = chunk.internal_to_bytes().expect("chunk serializes");
+        for bytes in [pump, vanilla] {
             let back = ChunkData::from_bytes(&bytes, Vector2::new(0, 0)).expect("chunk reloads");
             let light = back.light_engine.lock().unwrap();
             assert_eq!(light.sky_light[3].get(5, 5, 5), 15);
