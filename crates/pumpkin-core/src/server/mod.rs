@@ -32,7 +32,7 @@ use pumpkin_util::text::color::NamedColor;
 use pumpkin_world::generation::generator::{GeneratorInit, WorldGenerator};
 use pumpkin_world::level::{Level, LevelFolder};
 use pumpkin_world::world::WorldPortalExt;
-use pumpkin_world::world_info::data_files::read_world_gen_settings;
+use pumpkin_world::world_info::data_files::{read_world_gen_settings, write_world_gen_settings};
 use tracing::{debug, error, info, warn};
 
 use pumpkin_protocol::java::client::login::CEncryptionRequest;
@@ -47,7 +47,8 @@ use pumpkin_world::world_info::anvil::{
     AnvilLevelInfo, LEVEL_DAT_BACKUP_FILE_NAME, LEVEL_DAT_FILE_NAME,
 };
 use pumpkin_world::world_info::{
-    DataPacks, LevelData, WorldInfoError, WorldInfoReader, WorldInfoWriter,
+    DataPacks, Generator, GeneratorSettings, LevelData, WorldGenSettings, WorldInfoError,
+    WorldInfoReader, WorldInfoWriter,
 };
 use rand::seq::IndexedRandom;
 use rayon::prelude::*;
@@ -119,6 +120,42 @@ impl Default for SimulatedPlayerOptions {
     }
 }
 
+/// The overworld of a flat world of air.
+fn void_dimensions() -> pumpkin_world::world_info::Dimensions {
+    let name = Dimension::OVERWORLD.minecraft_name.to_string();
+    std::iter::once((
+        name.clone(),
+        pumpkin_world::world_info::Dimension {
+            generator: Generator {
+                settings: Some(GeneratorSettings::Compound(serde_json::json!({
+                    "biome": "minecraft:the_void",
+                    "layers": [{ "block": "minecraft:air", "height": 1 }],
+                }))),
+                biome_source: None,
+                generator_type: "minecraft:flat".to_string(),
+            },
+            dimension_type: name,
+        },
+    ))
+    .collect()
+}
+
+/// Counts a player in the world chosen for them until their join is over.
+pub(crate) struct JoiningPlayer(Arc<World>);
+
+impl JoiningPlayer {
+    fn new(world: Arc<World>) -> Self {
+        world.joining.fetch_add(1, Ordering::AcqRel);
+        Self(world)
+    }
+}
+
+impl Drop for JoiningPlayer {
+    fn drop(&mut self) {
+        self.0.joining.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Represents a Minecraft server instance.
 #[repr(C)]
 pub struct Server {
@@ -160,6 +197,8 @@ pub struct Server {
     transit_epoch: std::sync::atomic::AtomicU64,
     /// Held from the loaded-world check until the new world is published.
     world_creation: std::sync::Mutex<()>,
+    /// Orders logins choosing a world against changes of the default world and unloads.
+    world_entry: std::sync::RwLock<()>,
     metadata_save: std::sync::Mutex<()>,
     /// All the dimensions that exist on the server.
     pub dimensions: Vec<Dimension>,
@@ -282,17 +321,29 @@ impl Server {
                 level_info
             }
             Err(WorldInfoError::InfoNotFound) => {
-                warn!(
-                    "No {LEVEL_DAT_FILE_NAME} in {}, creating a new world with seed {}",
-                    world_path.display(),
-                    basic_config.seed.0 as i64
-                );
-                let overworld_gen = pumpkin_world::generation::generator::VanillaGenerator::new(
-                    basic_config.seed,
-                    Dimension::OVERWORLD,
-                );
-                let mut default_data =
-                    LevelData::from_world_generator(basic_config.seed, &overworld_gen);
+                // The settings alone describe the world: a map or a template may ship without
+                // level.dat, and generating vanilla terrain here would overwrite them.
+                let mut default_data = if let Some(settings) = read_world_gen_settings(&world_path)
+                {
+                    info!(
+                        "Creating {LEVEL_DAT_FILE_NAME} in {} from its world_gen_settings.dat",
+                        world_path.display()
+                    );
+                    let mut data = LevelData::default(Seed(settings.seed as u64));
+                    data.world_gen_settings = settings;
+                    data
+                } else {
+                    warn!(
+                        "No {LEVEL_DAT_FILE_NAME} in {}, creating a new world with seed {}",
+                        world_path.display(),
+                        basic_config.seed.0 as i64
+                    );
+                    let overworld_gen = pumpkin_world::generation::generator::VanillaGenerator::new(
+                        basic_config.seed,
+                        Dimension::OVERWORLD,
+                    );
+                    LevelData::from_world_generator(basic_config.seed, &overworld_gen)
+                };
                 if basic_config.hardcore {
                     default_data.difficulty = Difficulty::Hard;
                     default_data.difficulty_locked = true;
@@ -422,6 +473,7 @@ impl Server {
             transit_players: std::sync::Mutex::new(Vec::new()),
             transit_epoch: std::sync::atomic::AtomicU64::new(0),
             world_creation: std::sync::Mutex::default(),
+            world_entry: std::sync::RwLock::default(),
             metadata_save: std::sync::Mutex::default(),
             dimensions,
             command_dispatcher,
@@ -756,7 +808,7 @@ impl Server {
                         info.world_gen_settings
                             .clone_from(&primary.world_gen_settings);
                         info.world_gen_settings.seed = custom_seed;
-                        pumpkin_world::world_info::data_files::write_world_gen_settings(
+                        write_world_gen_settings(
                             &path,
                             &info.world_gen_settings,
                             primary.data_version,
@@ -782,6 +834,31 @@ impl Server {
         };
         self.fire_world_init(&world);
         Ok(world)
+    }
+
+    /// Loads the overworld of `name` without ever generating terrain the folder did not ask for:
+    /// a folder with world generation settings keeps them, any other one gets those of a flat
+    /// world of air.
+    pub fn try_create_void_world(self: &Arc<Self>, name: String) -> Result<Arc<World>, String> {
+        let path = world_storage_path(&self.basic_config.get_world_path(), Path::new(&name))
+            .ok_or_else(|| format!("invalid world name '{name}'"))?;
+        // Already loaded (a single map is the default world): the same world, its files untouched.
+        if let Some(world) = self.find_world(&path, &Dimension::OVERWORLD) {
+            return Ok(world);
+        }
+        if read_world_gen_settings(&path).is_none() {
+            let primary = self.level_info.load();
+            write_world_gen_settings(
+                &path,
+                &WorldGenSettings {
+                    seed: primary.world_gen_settings.seed,
+                    dimensions: void_dimensions(),
+                },
+                primary.data_version,
+            )
+            .map_err(|err| format!("failed to write the settings of '{name}': {err}"))?;
+        }
+        self.try_create_world_with_seed(name, Dimension::OVERWORLD, None)
     }
 
     /// Creates a world with a worker using the saved generator and seed, if present.
@@ -983,32 +1060,76 @@ impl Server {
             .then(|| Arc::clone(first))
     }
 
+    /// Makes a loaded overworld the default one, `worlds.first()`: players join and respawn
+    /// there, and the former default can be unloaded once empty. Players already in the
+    /// former default stay there until they are moved or die.
+    pub fn set_default_world(&self, name: &str) -> Result<(), String> {
+        let world = self
+            .get_world_by_name(name)
+            .ok_or_else(|| format!("World '{name}' not found"))?;
+        if world.dimension != Dimension::OVERWORLD {
+            return Err(format!("World '{name}' is not an overworld"));
+        }
+        let _entry = self
+            .world_entry
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let previous = self.worlds.load().first().cloned();
+        let Some(previous) = previous else {
+            return Err("No world is loaded".to_string());
+        };
+        if world.unloading.load(Ordering::Relaxed)
+            || !self.worlds.load().iter().any(|w| Arc::ptr_eq(w, &world))
+        {
+            return Err(format!("World '{name}' is being unloaded"));
+        }
+        if Arc::ptr_eq(&previous, &world) {
+            return Ok(());
+        }
+        previous.replaced_as_default.store(true, Ordering::Relaxed);
+        world.replaced_as_default.store(false, Ordering::Relaxed);
+        self.worlds.rcu(|list| {
+            let mut new_list = vec![world.clone()];
+            new_list.extend(list.iter().filter(|w| !Arc::ptr_eq(w, &world)).cloned());
+            new_list
+        });
+        Ok(())
+    }
+
     pub async fn unload_world(&self, name: &str) -> Result<(), String> {
         let world_to_unload = self
             .get_world_by_name(name)
             .ok_or_else(|| format!("World '{name}' not found"))?;
-        let worlds = self.worlds.load();
-
-        if let Some(first_world) = worlds.first()
-            && Arc::ptr_eq(first_world, &world_to_unload)
         {
-            return Err("Cannot unload the primary/default world".to_string());
-        }
+            let _entry = self
+                .world_entry
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(first_world) = self.worlds.load().first()
+                && Arc::ptr_eq(first_world, &world_to_unload)
+            {
+                return Err("Cannot unload the primary/default world".to_string());
+            }
 
-        let player_count =
-            world_to_unload.players.load().len() + world_to_unload.players_in_credits.load().len();
-        if player_count > 0 {
-            return Err(format!(
-                "Cannot unload world '{name}': {player_count} players are still in this world"
-            ));
-        }
+            // A player still joining is counted twice once listed, which only matters here as
+            // "not empty".
+            let player_count = world_to_unload.players.load().len()
+                + world_to_unload.players_in_credits.load().len();
+            let player_count = player_count.max(world_to_unload.joining.load(Ordering::Acquire));
+            if player_count > 0 {
+                return Err(format!(
+                    "Cannot unload world '{name}': {player_count} players are still in this world"
+                ));
+            }
+            world_to_unload.unloading.store(true, Ordering::Relaxed);
+        };
 
         // A live unload can be requested from inside an arena callback. Leave
         // the world usable if the final snapshot cannot be taken yet.
-        world_to_unload
-            .save_for_shutdown()
-            .await
-            .map_err(|err| format!("Cannot unload world '{name}': {err}"))?;
+        world_to_unload.save_for_shutdown().await.map_err(|err| {
+            world_to_unload.unloading.store(false, Ordering::Relaxed);
+            format!("Cannot unload world '{name}': {err}")
+        })?;
         world_to_unload.close_storage().await;
         world_to_unload.unload().await;
         // Unload handlers can reopen regions after shutdown flushed them.
@@ -1225,7 +1346,16 @@ impl Server {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .gamemode;
 
-        let (world, nbt) = self.load_player_world(&profile.id)?;
+        let (world, nbt, joining) = {
+            let _entry = self
+                .world_entry
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (world, nbt) = self.load_player_world(&profile.id)?;
+            // Held until the join is over, so the chosen world stays loaded.
+            let joining = JoiningPlayer::new(world.clone());
+            (world, nbt, joining)
+        };
 
         let mut player = Player::new(
             client,
@@ -1241,6 +1371,8 @@ impl Server {
             // sessions could persist HasPlayedBefore as false and mask a valid Pos.
             player.has_played_before.store(true, Ordering::Relaxed);
         }
+
+        player.start_joining(joining);
 
         // Wrap in Arc after data is loaded
         let player = Arc::new(player);
@@ -2750,5 +2882,363 @@ mod tests {
             fs::remove_dir_all(&root).unwrap();
         }
         server.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod default_world_tests {
+    use super::{Arc, Dimension, Ordering, Server};
+    use crate::entity::ai::test_support::{java_sound_recipient, server};
+    use crate::entity::player::Player;
+    use crate::net::{
+        ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig,
+        java::{JavaClient, pending::PendingConnection},
+    };
+    use crate::world::World;
+    use arc_swap::ArcSwap;
+    use pumpkin_data::Block;
+    use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+    use pumpkin_protocol::ConnectionState;
+    use pumpkin_util::math::vector2::Vector2;
+    use pumpkin_util::math::vector3::Vector3;
+    use pumpkin_world::chunk::ChunkData;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn default_world(server: &Server) -> Result<Arc<World>, &'static str> {
+        server.worlds.load().first().cloned().ok_or("no world")
+    }
+
+    fn map(server: &Arc<Server>) -> Arc<World> {
+        let world = server.create_world("arena".into(), Dimension::OVERWORLD);
+        world
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(0, 0), ChunkData::empty_sync(0, 0));
+        world
+    }
+
+    /// A login as the network does it, up to the point where the join packets would start.
+    #[expect(clippy::type_complexity)]
+    fn log_in(
+        server: &Arc<Server>,
+        id: uuid::Uuid,
+    ) -> Result<(Arc<Player>, Arc<World>, tokio::io::DuplexStream), Box<dyn std::error::Error>>
+    {
+        let (transport, peer) = tokio::io::duplex(1 << 20);
+        let (read, write) = tokio::io::split(transport);
+        let pending = PendingConnection::from_transport(
+            Box::new(read),
+            Box::new(write),
+            "127.0.0.1:25565".parse()?,
+            0,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(server),
+        );
+        let profile = GameProfile {
+            id,
+            name: "Joiner".into(),
+            properties: ArcSwap::from_pointee(vec![]),
+            profile_actions: None,
+        };
+        let mut client =
+            JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
+        client.connection_state.store(ConnectionState::Play);
+        client.start_outgoing_packet_task();
+        let (player, world) = server
+            .add_player(Arc::new(ClientPlatform::Java(client)), profile, None)
+            .ok_or("login refused")?;
+        Ok((player, world, peer))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_new_default_world_comes_first_and_the_old_one_is_freed() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let old = default_world(&server)?;
+        let old_name = old.get_world_name().to_string();
+        let arena = map(&server);
+        assert!(server.unload_world(&old_name).await.is_err());
+
+        server.set_default_world("arena")?;
+
+        assert!(Arc::ptr_eq(&default_world(&server)?, &arena));
+        assert!(Arc::ptr_eq(
+            &server.get_world_from_dimension(&Dimension::OVERWORLD),
+            &arena
+        ));
+        assert!(Arc::ptr_eq(&server.find_respawn_dimension(), &arena));
+        let freed = Arc::downgrade(&old);
+        drop(old);
+        server.unload_world(&old_name).await?;
+        assert_eq!(server.worlds.load().len(), 1);
+        assert!(freed.upgrade().is_none());
+        assert!(server.unload_world("arena").await.is_err());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_a_loaded_overworld_can_become_the_default() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let first = default_world(&server)?;
+        server.create_world("hell".into(), Dimension::THE_NETHER);
+        assert!(server.set_default_world("missing").is_err());
+        assert!(server.set_default_world("hell").is_err());
+        assert!(Arc::ptr_eq(&default_world(&server)?, &first));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_login_under_way_ends_in_a_loaded_world() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let old = default_world(&server)?;
+        let old_name = old.get_world_name().to_string();
+        let id = uuid::Uuid::new_v4();
+        let (player, world, _peer) = log_in(&server, id)?;
+        assert!(Arc::ptr_eq(&world, &old));
+        let arena = map(&server);
+        server.set_default_world("arena")?;
+
+        // Still joining the old world: it stays, and the player is not moved mid-join.
+        player
+            .teleport_world(arena.clone(), Vector3::new(0.5, 80.0, 0.5), None, None)
+            .await;
+        assert!(Arc::ptr_eq(&player.world(), &old));
+        assert!(server.unload_world(&old_name).await.is_err());
+
+        player.finish_joining();
+        player
+            .teleport_world(arena.clone(), Vector3::new(0.5, 80.0, 0.5), None, None)
+            .await;
+        assert!(Arc::ptr_eq(&player.world(), &arena));
+        server.unload_world(&old_name).await?;
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_login_between_choice_and_listing_keeps_its_world() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let old = default_world(&server)?;
+        let old_name = old.get_world_name().to_string();
+        map(&server);
+        let joining = super::JoiningPlayer::new(old.clone());
+        server.set_default_world("arena")?;
+        assert!(server.unload_world(&old_name).await.is_err());
+        drop(joining);
+        server.unload_world(&old_name).await?;
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_saved_player_of_the_unloaded_world_arrives_in_the_default_one() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let old = default_world(&server)?;
+        let old_name = old.get_world_name().to_string();
+        let arena = map(&server);
+
+        let id = uuid::Uuid::new_v4();
+        let (player, world, _peer) = log_in(&server, id)?;
+        player.finish_joining();
+        assert!(Arc::ptr_eq(&world, &old));
+        server
+            .player_data_storage
+            .extract_data_and_save_player(&player)?;
+        assert_eq!(
+            server
+                .player_data_storage
+                .load_data(&id)?
+                .and_then(|data| data.get_string("Dimension").map(str::to_string)),
+            Some(Dimension::OVERWORLD.minecraft_name.to_string())
+        );
+        old.remove_player(&player, true).await;
+        server.remove_player(&player);
+        drop(player);
+
+        server.set_default_world("arena")?;
+        server.unload_world(&old_name).await?;
+
+        let (player, world, _peer) = log_in(&server, id)?;
+        assert!(player.has_played_before.load(Ordering::Relaxed));
+        assert!(Arc::ptr_eq(&world, &arena));
+        assert!(Arc::ptr_eq(&player.world(), &arena));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_death_in_the_former_default_respawns_in_the_new_one() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let old = default_world(&server)?;
+        let arena = map(&server);
+        let (player, _peer) = java_sound_recipient(&server, &old, "Dead")?;
+        server.set_default_world("arena")?;
+
+        old.respawn_player(&player, false).await;
+
+        assert!(Arc::ptr_eq(&player.world(), &arena));
+        assert!(old.players.load().is_empty());
+        assert_eq!(arena.players.load().len(), 1);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_death_in_a_side_world_still_respawns_there() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let arena = map(&server);
+        let (player, _peer) = java_sound_recipient(&server, &arena, "Arena")?;
+
+        arena.respawn_player(&player, false).await;
+
+        assert!(Arc::ptr_eq(&player.world(), &arena));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_death_in_the_new_default_respawns_in_it() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let old = default_world(&server)?;
+        let old_name = old.get_world_name().to_string();
+        let arena = map(&server);
+        server.set_default_world("arena")?;
+        server.unload_world(&old_name).await?;
+        let (player, _peer) = java_sound_recipient(&server, &arena, "Home")?;
+
+        arena.respawn_player(&player, false).await;
+
+        assert!(Arc::ptr_eq(&player.world(), &arena));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_void_world_keeps_its_own_settings_and_otherwise_generates_only_air() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let solid = |world: Arc<World>| async move {
+            world
+                .level
+                .get_or_fetch_chunk(Vector2::new(30, 30), |chunk| {
+                    chunk
+                        .section
+                        .block_sections
+                        .read()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|section| section.iter())
+                        .filter(|state| *state != Block::AIR.default_state.id)
+                        .count()
+                })
+                .await
+        };
+        let empty = server.try_create_void_world("bare".into())?;
+        assert_eq!(solid(empty).await, 0);
+
+        // Asked for explicitly: a map whose settings generate the usual terrain keeps them.
+        let normal = server.create_world("normal".into(), Dimension::OVERWORLD);
+        assert!(solid(normal.clone()).await > 0);
+        let settings = pumpkin_world::world_info::data_files::read_world_gen_settings(
+            &normal.level.level_folder.root_folder,
+        );
+        if settings.is_some() {
+            let kept = server.try_create_void_world("normal".into())?;
+            assert!(Arc::ptr_eq(&kept, &normal));
+        }
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_default_world_asked_by_its_name_is_not_loaded_twice() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let first = server.worlds.load()[0].clone();
+        let name = first.get_world_name().to_string();
+
+        assert!(Arc::ptr_eq(
+            &server.try_create_void_world(name.clone())?,
+            &first
+        ));
+        assert!(Arc::ptr_eq(
+            &server.create_world(name, Dimension::OVERWORLD),
+            &first
+        ));
+        assert_eq!(server.worlds.load().len(), 1);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    /// The template of the Gaspezia images: settings for a flat world of air, no level.dat.
+    fn write_void_settings(folder: &std::path::Path) -> TestResult {
+        let mut layer = NbtCompound::new();
+        layer.put_string("block", "minecraft:air".to_string());
+        layer.put_int("height", 1);
+        let mut settings = NbtCompound::new();
+        settings.put_string("biome", "minecraft:the_void".to_string());
+        settings.put_list("layers", vec![NbtTag::Compound(layer)]);
+        let mut generator = NbtCompound::new();
+        generator.put_string("type", "minecraft:flat".to_string());
+        generator.put_compound("settings", settings);
+        let mut overworld = NbtCompound::new();
+        overworld.put_string("type", "minecraft:overworld".to_string());
+        overworld.put_compound("generator", generator);
+        let mut dimensions = NbtCompound::new();
+        dimensions.put_compound("minecraft:overworld", overworld);
+        let mut data = NbtCompound::new();
+        data.put_int("DataVersion", 5023);
+        data.put_long("seed", 0);
+        data.put_compound("dimensions", dimensions);
+        let mut root = NbtCompound::new();
+        root.put_compound("data", data);
+        let dir = folder.join("data").join("minecraft");
+        std::fs::create_dir_all(&dir)?;
+        pumpkin_nbt::nbt_compress::write_gzip_compound_tag(
+            root,
+            std::fs::File::create(dir.join("world_gen_settings.dat"))?,
+        )?;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_void_template_without_level_dat_generates_only_air() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        write_void_settings(folder.path())?;
+
+        // The second start reads what the first one wrote.
+        for start in 0..2 {
+            let server = server(&folder).await?;
+            let world = default_world(&server)?;
+            let pos = Vector2::new(40 + start, -7);
+            let solid = world
+                .level
+                .get_or_fetch_chunk(pos, |chunk| {
+                    chunk
+                        .section
+                        .block_sections
+                        .read()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|section| section.iter())
+                        .filter(|state| *state != Block::AIR.default_state.id)
+                        .count()
+                })
+                .await;
+            assert_eq!(solid, 0, "start {start}");
+            assert!(folder.path().join("level.dat").is_file());
+            server.shutdown().await;
+        }
+        Ok(())
     }
 }

@@ -21,6 +21,7 @@ use pumpkin_world::poi::{PoiStorage, SectionPos};
 use pumpkin_world::world_info::data_files::{read_forced_chunks, read_raids};
 use rayon::prelude::*;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, RwLock, Weak};
 use std::{collections::HashMap, sync::atomic::Ordering};
 use tracing::{debug, error, info, trace, warn};
@@ -335,6 +336,12 @@ pub struct World {
     /// portal. Like vanilla `removePlayerImmediately` they are out of the level (not
     /// ticked, tracked or counted here) but still online, so the server finds them.
     pub players_in_credits: ArcSwap<Vec<Arc<Player>>>,
+    /// Players who chose this world and have not finished joining it.
+    pub(crate) joining: AtomicUsize,
+    /// Set while the server saves and drops this world.
+    pub(crate) unloading: AtomicBool,
+    /// Set when another world took its place as the default one.
+    pub(crate) replaced_as_default: AtomicBool,
     /// A map of active entities within the world, keyed by their unique UUID.
     /// This does not include players.
     pub entities: ArcSwap<Vec<Arc<dyn EntityBase>>>,
@@ -592,6 +599,9 @@ impl World {
             metadata_save: Arc::default(),
             players: ArcSwap::new(Arc::new(Vec::new())),
             players_in_credits: ArcSwap::new(Arc::new(Vec::new())),
+            joining: AtomicUsize::new(0),
+            unloading: AtomicBool::new(false),
+            replaced_as_default: AtomicBool::new(false),
             entities: ArcSwap::new(Arc::new(Vec::new())),
             entity_index: Arc::default(),
             island_schedule: std::sync::Mutex::default(),
@@ -4968,6 +4978,8 @@ impl World {
 
     /// Fires the join event after a player has entered this world.
     pub async fn announce_player_join(&self, player: &Arc<Player>, server: &Arc<Server>) {
+        // In its world and placed: the join event may move the player elsewhere.
+        player.finish_joining();
         let msg_comp = TextComponent::translate_cross(
             translation::java::MULTIPLAYER_PLAYER_JOINED,
             translation::bedrock::MULTIPLAYER_PLAYER_JOINED,
@@ -5659,9 +5671,9 @@ impl World {
         };
 
         // Get respawn position and dimension
-        let (position, yaw, pitch, respawn_dimension) = if let Some(respawn) =
-            player.calculate_respawn_point(true).await
-        {
+        let respawn_point = player.calculate_respawn_point(true).await;
+        let has_respawn_point = respawn_point.is_some();
+        let (position, yaw, pitch, respawn_dimension) = if let Some(respawn) = respawn_point {
             (
                 respawn.position,
                 respawn.yaw,
@@ -5723,7 +5735,9 @@ impl World {
 
         // Candidate destination world for a cross-dimension respawn.
         let candidate_world = if respawn_dimension == self.dimension {
-            None
+            // The world spawn now lives in the world that replaced this one as the default.
+            (!has_respawn_point && self.replaced_as_default.load(Ordering::Relaxed))
+                .then(|| default_world.clone())
         } else {
             server.as_ref().map_or_else(
                 || {

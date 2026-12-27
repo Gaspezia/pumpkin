@@ -298,6 +298,14 @@ interface server {
             phases: generator-phases,
         ) -> result<%world, string>;
 
+        /// Loads the overworld of a world folder. A folder without world generation settings gets
+        /// those of a flat world of air, so that no terrain is ever generated unasked.
+        create-void-world: async func(name: string) -> result<%world, string>;
+
+        /// Makes a loaded overworld the default one, where players join and respawn. The former
+        /// default can then be unloaded once no player is left in it.
+        set-default-world: func(name: string) -> result<_, string>;
+
         /// Unloads and saves a world by its name or dimension.
         /// Returns an error if the world cannot be found, is the primary/default world, or still has players inside.
         unload-world: async func(name: string) -> result<_, string>;

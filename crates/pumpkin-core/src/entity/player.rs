@@ -22,6 +22,7 @@ use crate::entity::ai::brain::memory::codec::{block_pos_from_tag, block_pos_to_t
 use crate::entity::ai::control::ghast_move_control::for_each_block_intersected_between;
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
+use crate::server::JoiningPlayer;
 use crate::world::scoreboard::{BedrockScoreboard, Scoreboard};
 use advancement::PlayerAdvancement;
 use arc_swap::ArcSwap;
@@ -831,6 +832,8 @@ pub struct Player {
     pub per_player_time: AtomicCell<Option<(u64, bool)>>,
     pub per_player_weather: AtomicCell<Option<PlayerWeather>>,
     pub custom_scoreboard: std::sync::Mutex<Option<CustomScoreboard>>,
+    /// Set from the choice of the world until the player is placed in it.
+    joining: std::sync::Mutex<Option<JoiningPlayer>>,
     /// Objectives/teams this client already knows (survives respawn and world changes, like the vanilla client scoreboard).
     pub scoreboard_announced: std::sync::Mutex<crate::world::scoreboard::Announced>,
     pub compass_target: AtomicCell<Option<pumpkin_util::math::position::BlockPos>>,
@@ -1196,6 +1199,7 @@ impl Player {
             per_player_time: AtomicCell::new(None),
             per_player_weather: AtomicCell::new(None),
             custom_scoreboard: std::sync::Mutex::new(None),
+            joining: std::sync::Mutex::new(None),
             scoreboard_announced: std::sync::Mutex::default(),
             compass_target: AtomicCell::new(None),
             respawn_location: AtomicCell::new(None),
@@ -5986,6 +5990,27 @@ impl Player {
         .await;
     }
 
+    pub(crate) fn start_joining(&self, joining: JoiningPlayer) {
+        *self
+            .joining
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(joining);
+    }
+
+    pub(crate) fn finish_joining(&self) {
+        self.joining
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+    }
+
+    fn is_joining(&self) -> bool {
+        self.joining
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
     /// Moves the player to another world, reporting `cause` to `PlayerTeleportEvent`.
     /// A `None` rotation axis stays relative, so the client keeps looking where it looks.
     /// Returns whether the player moved; false when a plugin cancelled it.
@@ -6178,6 +6203,13 @@ impl Player {
             ..
         } = transition;
         let current_world = self.living_entity.entity.world.load_full();
+        // The join packets still to come belong to the current world, and a world being
+        // unloaded would keep the player in no tick. The caller may try again.
+        if !Arc::ptr_eq(&current_world, &new_world)
+            && (self.is_joining() || new_world.unloading.load(Ordering::Relaxed))
+        {
+            return false;
+        }
         // `PlayerChangeWorldEvent` needs both angles; an omitted one shows the current
         // rotation and stays relative unless a plugin changes it.
         let entity = &self.living_entity.entity;

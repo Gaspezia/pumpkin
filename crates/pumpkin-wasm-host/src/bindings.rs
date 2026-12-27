@@ -65,6 +65,7 @@ define_bindings! {
         "pumpkin:plugin/server@0.2.1.[method]op-manager.deop-player": async | store | trappable,
         "pumpkin:plugin/server@0.2.1.[method]op-manager.op-player": async | store | trappable,
         "pumpkin:plugin/server@0.2.1.[method]server.broadcast-message": async | store | trappable,
+        "pumpkin:plugin/server@0.2.1.[method]server.create-void-world": async | store | trappable,
         "pumpkin:plugin/server@0.2.1.[method]server.create-world": async | store | trappable,
         "pumpkin:plugin/server@0.2.1.[method]server.execute-command": async | store | trappable,
         "pumpkin:plugin/server@0.2.1.[method]server.save-all": async | store | trappable,

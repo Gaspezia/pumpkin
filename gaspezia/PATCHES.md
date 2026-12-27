@@ -826,6 +826,17 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - Tests : `cargo test -p pumpkin-core --lib hidden_by_default` (paquets lus chez de vrais clients Java en memoire, tout paquet non classe fait echouer) et `cargo test -p pumpkin-wasm-host hidden_spawn`.
 - Proposable upstream : oui.
 
+### Patch 98 : monde par defaut choisi par un plugin, reglages d'un monde sans level.dat
+
+- `server.set-default-world(name)` (WIT v0.2, ajout seul) : l'overworld nomme passe en tete de `server.worlds`. Arrivee (nouveau joueur ou dimension enregistree), reapparition et expediteurs sans monde le visent, et l'ancien monde par defaut peut etre decharge. Pourquoi : un serveur a plusieurs cartes demarrait sur `void` et ne pouvait ni y faire arriver les joueurs ailleurs, ni le decharger (Backlogs#385).
+- Connexion en cours : le monde choisi est compte des le choix (`World::joining`) ; `unload-world` le refuse tant que la connexion n'est pas finie, et un joueur en cours de connexion n'est pas change de monde (`teleport` sans effet, a reessayer).
+- Mort dans l'ancien monde par defaut, sans point de reapparition : reapparition dans le nouveau. Ailleurs, rien ne change (un mort d'un monde d'arene y reste).
+- Demarrage : sans `level.dat`, les reglages de `data/minecraft/world_gen_settings.dat` sont desormais repris (comme le fait deja `create-world`) au lieu d'etre ecrases par une generation vanilla. C'est ce qui remplissait `void` de terrain.
+- `server.create-void-world(name) -> result<world>` (ajout seul) : comme `create-world`, mais un dossier sans reglages de generation recoit ceux d'un monde plat d'air (`worlds::load` de gapi-rs). Des reglages presents sont conserves tels quels.
+- Fichiers : `pumpkin-core` (`server/mod.rs`, `world/mod.rs`, `entity/player.rs`, `lib.rs`), `pumpkin-wasm-host` (`server.rs`, `bindings.rs`), WIT v0.2 `server.wit`.
+- Tests : `cargo test -p pumpkin-core --lib default_world_tests`.
+- A redeclarer en `#[api]` au passage sur la 0.3.1 d'upstream (#5138). Proposable upstream : la reprise des reglages, oui ; le monde par defaut, a discuter.
+
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 
 Gaspezia/Backlogs#293. Fusion de `upstream/master` @ `3a28fa8db` (158 commits depuis `2285efe83`, dont #4606 « add v0.2 guest SDK » et #4609 « event devient une ressource ») dans `gaspezia` @ `98836825c`, par `git merge` comme `update.sh` (pas de rebase, pas de relecture des PR). `gaspezia` ne bouge pas tant que les 7 modes ne sont pas valides en staging.
