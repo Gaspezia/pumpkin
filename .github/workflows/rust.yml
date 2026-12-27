@@ -10,7 +10,7 @@ on:
       rust_toolchain_version:
         description: Rust toolchain version to use
         required: false
-        default: stable
+        default: 1.100.0
         type: string
       release_lto:
         description: LTO mode for the release builds (off, thin or fat)
@@ -34,7 +34,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: "2"
-  CI_RUST_TOOLCHAIN_VER: ${{ inputs.rust_toolchain_version || 'stable' }}
+  # Pinned until Pumpkin-MC/Pumpkin#4743 is picked up (lints added in Rust 1.101).
+  CI_RUST_TOOLCHAIN_VER: ${{ inputs.rust_toolchain_version || '1.100.0' }}
+  # rust-toolchain.toml says `stable` and would win over `rustup default`.
+  RUSTUP_TOOLCHAIN: ${{ inputs.rust_toolchain_version || '1.100.0' }}
   RUSTFLAGS: "-Dwarnings"
 
 jobs:
