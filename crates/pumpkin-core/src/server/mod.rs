@@ -1083,7 +1083,7 @@ impl Server {
             .then(|| Arc::clone(first))
     }
 
-    /// Holds every new connection, before its world is chosen, until [`Self::set_default_world`]
+    /// Holds every new connection, before its login succeeds, until [`Self::set_default_world`]
     /// succeeds. A connection still held after `timeout` is refused with `message`.
     pub fn hold_logins(&self, timeout: Duration, message: TextComponent) {
         self.login_hold
@@ -1665,7 +1665,6 @@ impl Server {
         player.client.clear_player();
     }
 
-    /// Adds the player to `world` unless shutdown already closed admission.
     /// Counts an arrival in `world` for as long as the guard lives, which keeps the world
     /// loaded. `None` once the world is being unloaded.
     pub(crate) fn enter_world(&self, world: &Arc<World>) -> Option<JoiningPlayer> {
@@ -1676,6 +1675,8 @@ impl Server {
         (!world.unloading.load(Ordering::Relaxed)).then(|| JoiningPlayer::new(world.clone()))
     }
 
+    /// Adds the player to `world` unless shutdown already closed admission or the world is
+    /// being unloaded.
     pub(crate) fn admit_player(&self, world: &World, player: &Arc<Player>) -> bool {
         let closed = self
             .admission_closed
@@ -2962,13 +2963,13 @@ mod default_world_tests {
     use crate::world::World;
     use arc_swap::ArcSwap;
     use pumpkin_data::Block;
+    use pumpkin_data::packet::CURRENT_MC_VERSION;
     use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
-    use pumpkin_protocol::java::server::config::SAcknowledgeFinishConfig;
-    use pumpkin_protocol::packet::MultiVersionJavaPacket;
-    use pumpkin_protocol::{ConnectionState, RawPacket};
+    use pumpkin_protocol::ConnectionState;
     use pumpkin_util::math::vector2::Vector2;
     use pumpkin_util::math::vector3::Vector3;
     use pumpkin_util::text::TextComponent;
+    use pumpkin_util::version::JavaMinecraftVersion;
     use pumpkin_world::chunk::ChunkData;
     use std::time::Duration;
 
@@ -3395,10 +3396,12 @@ mod default_world_tests {
         Ok(())
     }
 
-    /// A client that has just acknowledged the end of the configuration, the last step
-    /// before its world is chosen.
-    fn configured(
+    /// A login about to be accepted. `true` once it is let through, on to the choice of its
+    /// world.
+    fn logging_in(
         server: &Arc<Server>,
+        state: ConnectionState,
+        version: JavaMinecraftVersion,
     ) -> Result<(tokio::task::JoinHandle<bool>, tokio::io::DuplexStream), Box<dyn std::error::Error>>
     {
         let (transport, peer) = tokio::io::duplex(1 << 20);
@@ -3411,27 +3414,40 @@ mod default_world_tests {
             PacketRateLimiter::new(false, 0.0, 0.0),
             Arc::downgrade(server),
         );
-        pending.gameprofile = Some(GameProfile {
+        let profile = GameProfile {
             id: uuid::Uuid::new_v4(),
             name: "Waiting".into(),
             properties: ArcSwap::from_pointee(vec![]),
             profile_actions: None,
-        });
-        pending.connection_state.store(ConnectionState::Config);
-        pending.finish_config_sent = true;
-        let packet = RawPacket {
-            id: SAcknowledgeFinishConfig::to_id(pending.version.load()),
-            payload: Vec::new().into(),
         };
+        pending.gameprofile = Some(profile.clone());
+        pending.connection_state.store(state);
+        pending.version.store(version);
         let server = server.clone();
-        // `true` once the connection is let through to the choice of its world.
         let join = tokio::spawn(async move {
-            matches!(
-                pending.handle_packet(&server, &packet).await,
-                Ok(Some(PacketHandlerResult::ReadyToPlay(..)))
+            !matches!(
+                pending.finish_login(&server, &profile).await,
+                Some(PacketHandlerResult::Stop)
             )
         });
         Ok((join, peer))
+    }
+
+    fn modern(
+        server: &Arc<Server>,
+    ) -> Result<(tokio::task::JoinHandle<bool>, tokio::io::DuplexStream), Box<dyn std::error::Error>>
+    {
+        logging_in(server, ConnectionState::Login, CURRENT_MC_VERSION)
+    }
+
+    /// Nothing has reached the client: it has not been told its login succeeded.
+    async fn silent(peer: &mut tokio::io::DuplexStream) -> bool {
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            tokio::io::AsyncReadExt::read_u8(peer),
+        )
+        .await
+        .is_err()
     }
 
     async fn still_waiting(join: &tokio::task::JoinHandle<bool>) -> bool {
@@ -3450,9 +3466,10 @@ mod default_world_tests {
         let folder = tempfile::tempdir()?;
         let server = server(&folder).await?;
         server.hold_logins(Duration::from_secs(60), TextComponent::text("no map"));
-        let (first, _first_peer) = configured(&server)?;
-        let (second, _second_peer) = configured(&server)?;
+        let (first, mut first_peer) = modern(&server)?;
+        let (second, _second_peer) = modern(&server)?;
         assert!(still_waiting(&first).await);
+        assert!(silent(&mut first_peer).await);
         map(&server);
         assert!(still_waiting(&second).await);
 
@@ -3460,7 +3477,7 @@ mod default_world_tests {
 
         assert!(outcome(first).await?);
         assert!(outcome(second).await?);
-        let (late, _late_peer) = configured(&server)?;
+        let (late, _late_peer) = modern(&server)?;
         assert!(outcome(late).await?);
         server.shutdown().await;
         Ok(())
@@ -3472,7 +3489,7 @@ mod default_world_tests {
         let server = server(&folder).await?;
         let name = default_world(&server)?.get_world_name().to_string();
         server.hold_logins(Duration::from_secs(60), TextComponent::text("no map"));
-        let (join, _peer) = configured(&server)?;
+        let (join, _peer) = modern(&server)?;
         assert!(still_waiting(&join).await);
 
         server.set_default_world(&name)?;
@@ -3490,17 +3507,44 @@ mod default_world_tests {
             Duration::from_millis(500),
             TextComponent::text("the map is late"),
         );
-        let (join, mut peer) = configured(&server)?;
+        // A transferred client is in the login state too.
+        for state in [ConnectionState::Login, ConnectionState::Transfer] {
+            let (join, mut peer) = logging_in(&server, state, CURRENT_MC_VERSION)?;
 
-        assert!(!outcome(join).await?);
+            assert!(!outcome(join).await?);
 
-        let mut sent = Vec::new();
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            tokio::io::AsyncReadExt::read_to_end(&mut peer, &mut sent),
-        )
-        .await??;
-        assert!(sent.windows(15).any(|bytes| bytes == b"the map is late"));
+            let mut sent = Vec::new();
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                tokio::io::AsyncReadExt::read_to_end(&mut peer, &mut sent),
+            )
+            .await??;
+            // The login disconnect, packet 0 after the frame length: a proxy keeps the
+            // player where they are.
+            assert_eq!(sent.get(1), Some(&0));
+            assert!(sent.windows(15).any(|bytes| bytes == b"the map is late"));
+        }
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_old_client_is_held_before_its_login_succeeds() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        server.hold_logins(Duration::from_secs(60), TextComponent::text("no map"));
+        let (join, mut peer) = logging_in(
+            &server,
+            ConnectionState::Login,
+            JavaMinecraftVersion::V_1_20,
+        )?;
+        assert!(still_waiting(&join).await);
+        assert!(silent(&mut peer).await);
+        map(&server);
+
+        server.set_default_world("arena")?;
+
+        assert!(outcome(join).await?);
         server.shutdown().await;
         Ok(())
     }
@@ -3510,7 +3554,7 @@ mod default_world_tests {
         let folder = tempfile::tempdir()?;
         let server = server(&folder).await?;
         server.hold_logins(Duration::from_secs(60), TextComponent::text("no map"));
-        let (join, peer) = configured(&server)?;
+        let (join, peer) = modern(&server)?;
         assert!(still_waiting(&join).await);
 
         drop(peer);

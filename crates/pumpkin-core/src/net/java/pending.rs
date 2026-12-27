@@ -369,7 +369,8 @@ impl PendingConnection {
 
     pub async fn kick(&mut self, reason: TextComponent) {
         match self.connection_state.load() {
-            ConnectionState::Login => {
+            // A transferred client is in the login state until it acknowledges its login.
+            ConnectionState::Login | ConnectionState::Transfer => {
                 self.send_packet_now(&CLoginDisconnect::new(
                     serde_json::to_string(&reason.0).unwrap_or_else(|_| String::new()),
                 ))
@@ -680,9 +681,6 @@ impl PendingConnection {
                 };
                 let config = self.config.clone().unwrap_or_default();
                 self.connection_state.store(ConnectionState::Play);
-                if !self.pass_login_hold(server).await {
-                    return Ok(Some(PacketHandlerResult::Stop));
-                }
                 if let Some(reason) = can_not_join(&profile, &self.address, server).await {
                     self.kick(reason).await;
                     Ok(Some(PacketHandlerResult::Stop))

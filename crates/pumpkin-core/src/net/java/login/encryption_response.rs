@@ -196,11 +196,16 @@ impl PendingConnection {
     }
 
     /// Fires the pre login event and sends the login success packet.
-    pub(super) async fn finish_login(
+    pub(crate) async fn finish_login(
         &mut self,
         server: &Arc<Server>,
         profile: &GameProfile,
     ) -> Option<PacketHandlerResult> {
+        // Before the login succeeds: a proxy keeps the player where they are while they wait,
+        // and also if they are refused. The world is chosen later, whatever the path.
+        if !self.pass_login_hold(server).await {
+            return Some(PacketHandlerResult::Stop);
+        }
         let mut pre_login_event =
             crate::plugin::api::events::player::async_player_pre_login::AsyncPlayerPreLoginEvent {
                 player_name: profile.name.clone(),
@@ -246,9 +251,6 @@ impl PendingConnection {
         // Clients before 1.20.2 have no configuration state and enter play right away.
         if self.version.load() < JavaMinecraftVersion::V_1_20_2 {
             self.connection_state.store(ConnectionState::Play);
-            if !self.pass_login_hold(server).await {
-                return Some(PacketHandlerResult::Stop);
-            }
             if let Some(reason) = crate::net::can_not_join(profile, &self.address, server).await {
                 self.kick(reason).await;
                 return Some(PacketHandlerResult::Stop);

@@ -310,7 +310,7 @@ interface server {
         /// default can then be unloaded once no player is left in it.
         set-default-world: func(name: string) -> result<_, string>;
 
-        /// Holds every new connection, before its world is chosen, until `set-default-world`
+        /// Holds every new connection, before its login succeeds, until `set-default-world`
         /// succeeds. A connection still held after `timeout-millis` is refused with `message`.
         /// Call it from `on-load`: no connection is accepted before that returns.
         hold-logins: func(timeout-millis: u32, message: text-component);
