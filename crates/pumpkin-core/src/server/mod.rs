@@ -846,6 +846,14 @@ impl Server {
         Ok(world)
     }
 
+    /// Whether `name` is a loaded overworld or has a world folder. Loading a name that is
+    /// neither would create it.
+    pub fn world_exists(&self, name: &str) -> bool {
+        world_storage_path(&self.basic_config.get_world_path(), Path::new(name)).is_some_and(
+            |path| self.find_world(&path, &Dimension::OVERWORLD).is_some() || path.is_dir(),
+        )
+    }
+
     /// Loads the overworld of `name` without ever generating terrain the folder did not ask for:
     /// a folder with world generation settings keeps them, any other one gets those of a flat
     /// world of air.
@@ -3509,6 +3517,27 @@ mod default_world_tests {
 
         assert!(!outcome(join).await?);
         assert_eq!(default_world(&server)?.joining.load(Ordering::Acquire), 0);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_world_is_known_by_its_folder() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        assert!(!server.world_exists("missing"));
+        assert!(!server.world_exists("../outside"));
+        std::fs::create_dir_all(server.basic_config.get_world_path().join("present"))?;
+        assert!(server.world_exists("present"));
+        map(&server);
+        assert!(server.world_exists("arena"));
+        assert!(
+            !server
+                .basic_config
+                .get_world_path()
+                .join("missing")
+                .exists()
+        );
         server.shutdown().await;
         Ok(())
     }

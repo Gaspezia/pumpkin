@@ -227,6 +227,10 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
         Ok(())
     }
 
+    fn world_exists(&mut self, _rep: Resource<Server>, name: String) -> wasmtime::Result<bool> {
+        Ok(self.require_server()?.world_exists(&name))
+    }
+
     fn set_default_world(
         &mut self,
         _rep: Resource<Server>,

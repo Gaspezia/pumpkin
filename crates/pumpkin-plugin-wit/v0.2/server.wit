@@ -298,6 +298,10 @@ interface server {
             phases: generator-phases,
         ) -> result<%world, string>;
 
+        /// Whether `name` is a loaded world or has a world folder. Creating a world that is
+        /// neither would make an empty one.
+        world-exists: func(name: string) -> bool;
+
         /// Loads the overworld of a world folder. A folder without world generation settings gets
         /// those of a flat world of air, so that no terrain is ever generated unasked.
         create-void-world: async func(name: string) -> result<%world, string>;
