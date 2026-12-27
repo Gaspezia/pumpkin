@@ -369,7 +369,8 @@ impl PendingConnection {
 
     pub async fn kick(&mut self, reason: TextComponent) {
         match self.connection_state.load() {
-            ConnectionState::Login => {
+            // A transferred client is in the login state until it acknowledges its login.
+            ConnectionState::Login | ConnectionState::Transfer => {
                 self.send_packet_now(&CLoginDisconnect::new(
                     serde_json::to_string(&reason.0).unwrap_or_else(|_| String::new()),
                 ))
@@ -421,6 +422,27 @@ impl PendingConnection {
                     "Failed to read HAProxy header from client {}: {}",
                     self.id, err
                 );
+                false
+            }
+        }
+    }
+
+    /// Waits out a login hold ([`Server::hold_logins`]), before anything that depends on the
+    /// default world. `false` once the connection is over: it left, or it was held too long.
+    pub(crate) async fn pass_login_hold(&mut self, server: &Server) -> bool {
+        let released = tokio::select! {
+            released = server.wait_for_login_release() => Some(released),
+            () = self.network_reader.closed() => None,
+            () = self.close_token.cancelled() => None,
+        };
+        match released {
+            Some(Ok(())) => true,
+            Some(Err(message)) => {
+                self.kick(message).await;
+                false
+            }
+            None => {
+                self.close();
                 false
             }
         }

@@ -826,6 +826,26 @@ Base initiale : upstream `master` @ `eda69440e` (0.2.2+26.3-26.60).
 - Tests : `cargo test -p pumpkin-core --lib hidden_by_default` (paquets lus chez de vrais clients Java en memoire, tout paquet non classe fait echouer) et `cargo test -p pumpkin-wasm-host hidden_spawn`.
 - Proposable upstream : oui.
 
+### Patch 98 : monde par defaut choisi par un plugin, reglages d'un monde sans level.dat
+
+- `server.set-default-world(name)` (WIT v0.2, ajout seul) : l'overworld nomme passe en tete de `server.worlds`. Arrivee (nouveau joueur ou dimension enregistree), reapparition et expediteurs sans monde le visent, et l'ancien monde par defaut peut etre decharge. Pourquoi : un serveur a plusieurs cartes demarrait sur `void` et ne pouvait ni y faire arriver les joueurs ailleurs, ni le decharger (Backlogs#385).
+- Connexion en cours : le monde choisi est compte des le choix (`World::joining`) ; `unload-world` le refuse tant que la connexion n'est pas finie, et un joueur en cours de connexion n'est pas change de monde (`teleport` sans effet, a reessayer).
+- Mort dans l'ancien monde par defaut, sans point de reapparition : reapparition dans le nouveau. Ailleurs, rien ne change (un mort d'un monde d'arene y reste).
+- Demarrage : sans `level.dat`, les reglages de `data/minecraft/world_gen_settings.dat` sont desormais repris (comme le fait deja `create-world`) au lieu d'etre ecrases par une generation vanilla. C'est ce qui remplissait `void` de terrain.
+- `server.create-void-world(name) -> result<world>` (ajout seul) : comme `create-world`, mais un dossier sans reglages de generation recoit ceux d'un monde plat d'air (`worlds::load` de gapi-rs). Des reglages presents sont conserves tels quels.
+- Fichiers : `pumpkin-core` (`server/mod.rs`, `world/mod.rs`, `entity/player.rs`, `lib.rs`), `pumpkin-wasm-host` (`server.rs`, `bindings.rs`), WIT v0.2 `server.wit`.
+- Tests : `cargo test -p pumpkin-core --lib default_world_tests`.
+- Arrivee et dechargement ne se croisent plus : un transfert revalide le monde d'arrivee apres ses evenements et le garde jusqu'a l'inscription du joueur ; `unload-world` refuse un monde deja en cours de dechargement ; une connexion refusee libere son monde aussitot. `create-void-world` reprend le seed du `level.dat` du dossier s'il en a un.
+- `server.hold-logins(timeout-millis, message)` (ajout seul) : toute connexion attend, avant que son login reussisse (un proxy garde le joueur ou il est, y compris en cas de refus), qu'un `set-default-world` reussisse (y compris sur le monde deja par defaut). Delai depasse : refus avec le message du plugin ; client parti ou arret du serveur : la tache finit. Sans appel, rien ne change. Pourquoi : un proxy connecte les joueurs des l'allocation, avant que le plugin ait charge sa carte, et un plugin ne peut pas attendre au pre-login (un seul appel invite a la fois). Appele dans `on-load`, avant que le serveur accepte des connexions. Une coupure n'est pas vue tant que des octets restent a lire (borne par le delai ; un client n'envoie rien en attendant son login). Fichiers en plus : `net/java/pending.rs`, `net/java/login/encryption_response.rs`, `net/bedrock/mod.rs`, `pumpkin-protocol` (`java/packet_decoder.rs`, `closed`).
+- `server.world-exists(name) -> bool` (ajout seul) : monde charge ou dossier present. `has-world` ne voit que les mondes charges, et charger un nom inconnu cree un monde vide.
+- A redeclarer en `#[api]` au passage sur la 0.3.1 d'upstream (#5138). Proposable upstream : la reprise des reglages, oui ; le monde par defaut, a discuter.
+
+### Patch 99 : l'equipement d'un joueur cache ne part plus a l'arrivee
+
+- `spawn_java_player` envoyait a l'arrivant l'objet en main et l'armure de tous les joueurs, meme caches par un plugin ou hors de portee (Backlogs#500). Ce bloc est retire : l'equipement vient de l'appariement du suivi des entites, donc seulement a qui voit le joueur, y compris quand il redevient visible. L'autre sens passait deja par le suivi.
+- Test : `cargo test -p pumpkin-core --lib a_join_keeps_the_gear`.
+- Amont (`upstream/master` @ `7e06dabc2`) : pas corrige. Proposable upstream : oui.
+
 ## Mise a jour du 2026-12-07 : API plugin v0.2 d'upstream (branche `gaspezia-next`)
 
 Gaspezia/Backlogs#293. Fusion de `upstream/master` @ `3a28fa8db` (158 commits depuis `2285efe83`, dont #4606 « add v0.2 guest SDK » et #4609 « event devient une ressource ») dans `gaspezia` @ `98836825c`, par `git merge` comme `update.sh` (pas de rebase, pas de relecture des PR). `gaspezia` ne bouge pas tant que les 7 modes ne sont pas valides en staging.

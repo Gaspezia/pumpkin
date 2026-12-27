@@ -94,6 +94,25 @@ impl<R: AsyncRead + Unpin> TCPNetworkDecoder<R> {
         Ok(())
     }
 
+    /// Resolves once the peer has closed the stream. Consumes nothing, so it is cancel safe;
+    /// with bytes waiting to be read it stays pending.
+    pub async fn closed(&mut self)
+    where
+        R: tokio::io::AsyncBufRead,
+    {
+        let reader = match self.reader.as_mut() {
+            Some(DecryptionReader::None(reader)) => reader,
+            Some(DecryptionReader::Decrypt(decryptor)) => &mut decryptor.read,
+            None => return,
+        };
+        let waiting = tokio::io::AsyncBufReadExt::fill_buf(reader)
+            .await
+            .is_ok_and(|bytes| !bytes.is_empty());
+        if waiting {
+            std::future::pending::<()>().await;
+        }
+    }
+
     /// Reads the next packet.
     ///
     /// Not cancel safe: dropping the future inside a packet loses the bytes already read.

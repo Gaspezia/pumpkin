@@ -255,6 +255,7 @@ pub async fn serve_java_connection(server: Arc<Server>, mut pending: PendingConn
                 world
                     .spawn_java_player(&server.basic_config, &player, &server)
                     .await;
+                player.finish_joining();
 
                 if let ClientPlatform::Java(client) = player.client.as_ref() {
                     client.progress_player_packets(&player, &server).await;
@@ -739,7 +740,10 @@ impl PumpkinServer {
                     client.await_tasks().await;
                 }
                 PacketHandlerResult::ReadyToPlay(profile, config) => {
-                    if let Some((player, _world)) = server.add_player(
+                    if !client.pass_login_hold(&server).await {
+                        client.close().await;
+                        client.await_tasks().await;
+                    } else if let Some((player, _world)) = server.add_player(
                         Arc::new(ClientPlatform::Bedrock(client.clone())),
                         profile,
                         Some(config),

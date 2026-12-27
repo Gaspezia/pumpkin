@@ -196,11 +196,16 @@ impl PendingConnection {
     }
 
     /// Fires the pre login event and sends the login success packet.
-    pub(super) async fn finish_login(
+    pub(crate) async fn finish_login(
         &mut self,
         server: &Arc<Server>,
         profile: &GameProfile,
     ) -> Option<PacketHandlerResult> {
+        // Before the login succeeds: a proxy keeps the player where they are while they wait,
+        // and also if they are refused. The world is chosen later, whatever the path.
+        if !self.pass_login_hold(server).await {
+            return Some(PacketHandlerResult::Stop);
+        }
         let mut pre_login_event =
             crate::plugin::api::events::player::async_player_pre_login::AsyncPlayerPreLoginEvent {
                 player_name: profile.name.clone(),

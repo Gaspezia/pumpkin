@@ -614,6 +614,25 @@ impl BedrockClient {
         }
     }
 
+    /// Waits out a login hold ([`crate::server::Server::hold_logins`]). `false` once the
+    /// connection is over.
+    pub(crate) async fn pass_login_hold(self: &Arc<Self>, server: &crate::server::Server) -> bool {
+        let released = tokio::select! {
+            released = server.wait_for_login_release() => Some(released),
+            () = self.close_token.cancelled() => None,
+            () = server.stop_token.cancelled() => None,
+        };
+        match released {
+            Some(Ok(())) => true,
+            Some(Err(message)) => {
+                self.kick(DisconnectReason::Kicked, message.get_text())
+                    .await;
+                false
+            }
+            None => false,
+        }
+    }
+
     pub async fn kick(self: &Arc<Self>, reason: DisconnectReason, message: String) {
         warn!("Closing connection for {}: {message}", self.address);
         self.send_disconnect_and_close(CDisconnect::new(reason as i32, message))

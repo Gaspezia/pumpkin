@@ -3299,6 +3299,114 @@ mod hidden_by_default_tests {
         Ok(())
     }
 
+    fn equips(packets: &[RawPacket], entity: &dyn EntityBase) -> bool {
+        packets.iter().any(|packet| {
+            packet.id == CSetEquipment::to_id(CURRENT_MC_VERSION)
+                && named(packet).contains(&entity.get_entity().entity_id)
+        })
+    }
+
+    fn roomy_recipient(
+        server: &Arc<Server>,
+        world: &Arc<World>,
+        name: &str,
+    ) -> TestResult<(Arc<Player>, DuplexStream)> {
+        use crate::net::{
+            ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig,
+            java::{JavaClient, pending::PendingConnection},
+        };
+        let (transport, peer) = tokio::io::duplex(1 << 24);
+        let (read, write) = tokio::io::split(transport);
+        let pending = PendingConnection::from_transport(
+            Box::new(read),
+            Box::new(write),
+            "127.0.0.1:25565".parse()?,
+            0,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(server),
+        );
+        let profile = GameProfile {
+            id: uuid::Uuid::new_v4(),
+            name: name.into(),
+            properties: arc_swap::ArcSwap::from_pointee(vec![]),
+            profile_actions: None,
+        };
+        let mut client =
+            JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
+        client
+            .connection_state
+            .store(pumpkin_protocol::ConnectionState::Play);
+        client.start_outgoing_packet_task();
+        let player = Arc::new(Player::new(
+            Arc::new(ClientPlatform::Java(client)),
+            profile,
+            PlayerConfig::default(),
+            world,
+            pumpkin_util::GameMode::Survival,
+        ));
+        player
+            .client
+            .java()
+            .ok_or("Expected Java client")?
+            .set_player(player.clone());
+        world.add_player(&player)?;
+        Ok((player, peer))
+    }
+
+    /// The join sequence must not tell a hidden player's gear, in either direction.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_join_keeps_the_gear_of_hidden_players_to_itself() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let server = server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mut holder = Client::join(&server, &world, "Holder", AT)?;
+        holder
+            .player
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::IRON_SWORD));
+        // As its own join would have.
+        world
+            .entity_tracker
+            .add_entity(&(holder.player.clone() as Arc<dyn EntityBase>), &world);
+        // The join sends more than the usual recipient buffers, and nothing reads meanwhile.
+        let (player, peer) = roomy_recipient(&server, &world, "Joiner")?;
+        player
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::IRON_AXE));
+        let mut joiner = Client {
+            player,
+            decoder: TCPNetworkDecoder::new(BufReader::new(peer)),
+        };
+        joiner.player.hide_player(holder.player.gameprofile.id);
+        holder.player.hide_player(joiner.player.gameprofile.id);
+        holder.received().await?;
+
+        world
+            .spawn_java_player(&server.basic_config, &joiner.player, &server)
+            .await;
+        Client::load_chunk(&joiner.player, AT);
+        joiner.player.get_entity().set_pos(AT);
+        world
+            .entity_tracker
+            .pair_new_player_with_tracked_entities(&joiner.player, &world);
+
+        assert!(!equips(&joiner.received().await?, holder.player.as_ref()));
+        assert!(!equips(&holder.received().await?, joiner.player.as_ref()));
+
+        joiner.player.show_player(holder.player.gameprofile.id);
+        holder.player.show_player(joiner.player.gameprofile.id);
+        // These players are not in the server's list, so the tracker is asked directly.
+        for client in [&joiner, &holder] {
+            world
+                .entity_tracker
+                .pair_new_player_with_tracked_entities(&client.player, &world);
+        }
+        assert!(equips(&joiner.received().await?, holder.player.as_ref()));
+        assert!(equips(&holder.received().await?, joiner.player.as_ref()));
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_hidden_entity_reaches_only_the_players_it_is_shown_to() -> TestResult {
         let folder = tempfile::tempdir()?;

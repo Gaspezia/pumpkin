@@ -212,6 +212,35 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
         Ok(server.get_world_by_name(&name).is_some())
     }
 
+    fn hold_logins(
+        &mut self,
+        _rep: Resource<Server>,
+        timeout_millis: u32,
+        message: Resource<pumpkin::plugin::text::TextComponent>,
+    ) -> wasmtime::Result<()> {
+        let server = self.require_server()?.clone();
+        let message = self.take(message)?;
+        server.hold_logins(
+            std::time::Duration::from_millis(timeout_millis.into()),
+            message,
+        );
+        Ok(())
+    }
+
+    fn world_exists(&mut self, _rep: Resource<Server>, name: String) -> wasmtime::Result<bool> {
+        Ok(self.require_server()?.world_exists(&name))
+    }
+
+    fn set_default_world(
+        &mut self,
+        _rep: Resource<Server>,
+        name: String,
+    ) -> wasmtime::Result<Result<(), String>> {
+        let server = self.require_server()?;
+
+        Ok(server.set_default_world(&name))
+    }
+
     fn get_players_in_world(
         &mut self,
         _rep: Resource<Server>,
@@ -804,6 +833,23 @@ impl pumpkin::plugin::server::HostServerWithStore<PluginHostState> for HasSelf<P
 
         accessor
             .add_res(world)
+            .map_err(|_| wasmtime::Error::msg("failed to add world resource"))
+    }
+
+    async fn create_void_world(
+        accessor: &Accessor<PluginHostState, Self>,
+        _rep: Resource<Server>,
+        name: String,
+    ) -> wasmtime::Result<Result<Resource<pumpkin::plugin::world::World>, String>> {
+        let server = accessor.server()?;
+        let world = match run_blocking(accessor, move || server.try_create_void_world(name)).await?
+        {
+            Ok(world) => world,
+            Err(err) => return Ok(Err(err)),
+        };
+        accessor
+            .add_res(world)
+            .map(Ok)
             .map_err(|_| wasmtime::Error::msg("failed to add world resource"))
     }
 

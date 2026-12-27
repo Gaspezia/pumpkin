@@ -298,6 +298,23 @@ interface server {
             phases: generator-phases,
         ) -> result<%world, string>;
 
+        /// Whether `name` is a loaded world or has a world folder. Creating a world that is
+        /// neither would make an empty one.
+        world-exists: func(name: string) -> bool;
+
+        /// Loads the overworld of a world folder. A folder without world generation settings gets
+        /// those of a flat world of air, so that no terrain is ever generated unasked.
+        create-void-world: async func(name: string) -> result<%world, string>;
+
+        /// Makes a loaded overworld the default one, where players join and respawn. The former
+        /// default can then be unloaded once no player is left in it.
+        set-default-world: func(name: string) -> result<_, string>;
+
+        /// Holds every new connection, before its login succeeds, until `set-default-world`
+        /// succeeds. A connection still held after `timeout-millis` is refused with `message`.
+        /// Call it from `on-load`: no connection is accepted before that returns.
+        hold-logins: func(timeout-millis: u32, message: text-component);
+
         /// Unloads and saves a world by its name or dimension.
         /// Returns an error if the world cannot be found, is the primary/default world, or still has players inside.
         unload-world: async func(name: string) -> result<_, string>;
