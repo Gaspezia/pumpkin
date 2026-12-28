@@ -11,6 +11,7 @@ use serde_json::Value;
 use tracing::error;
 
 use crate::command::{CommandSender, CommandSource};
+use crate::data::datapack::test_loader;
 use crate::server::Server;
 use crate::world::World;
 
@@ -152,6 +153,7 @@ fn resolve(
             let bytes = server
                 .datapack_manager
                 .get_dynamic_registry_entry_data("minecraft:test_environment", &id)
+                .or_else(|| test_loader::embedded_test_environment(&id))
                 .ok_or_else(|| invalid(format!("Unknown test environment '{id}'")))?;
             let mut cursor = Cursor::new(bytes.as_ref());
             let mut reader = NbtReadHelperJava::new(&mut cursor);
@@ -324,5 +326,44 @@ pub(super) fn teardown(
 ) {
     if let Ok(saved) = saved.downcast::<SavedEnvironment>() {
         saved.teardown(server, world);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+
+    use super::*;
+    use crate::data::VanillaData;
+
+    #[tokio::test]
+    async fn embedded_test_finds_its_environment() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let basic = BasicConfiguration {
+            default_level_name: folder.path().to_string_lossy().into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let server = Server::new(
+            basic,
+            AdvancedConfiguration::default(),
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await
+        .expect("server");
+
+        let test = server
+            .datapack_manager
+            .get_test_instance("pumpkin:referenced_environment")
+            .expect("embedded test instance");
+        assert_eq!(test.environment, "pumpkin:environment_with_function");
+
+        resolve(&server, &test.environment, &mut HashSet::new(), 0)
+            .expect("environment of the embedded test");
+
+        server.shutdown().await;
     }
 }

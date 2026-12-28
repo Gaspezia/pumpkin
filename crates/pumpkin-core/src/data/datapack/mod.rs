@@ -16,7 +16,7 @@ pub mod test_loader;
 pub mod trade_loader;
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::Read;
@@ -91,6 +91,8 @@ pub struct DatapackManager {
     functions: RwLock<HashMap<String, Arc<[String]>>>,
     function_tags: RwLock<HashMap<String, Vec<String>>>,
     test_instances: RwLock<TestInstanceRegistry>,
+    /// Embedded test instances outside `minecraft:` that no pack provides: not sent to clients.
+    server_only_test_instances: RwLock<HashSet<String>>,
     context_int_providers: RwLock<ContextProviderRegistry>,
     context_float_providers: RwLock<ContextProviderRegistry>,
     damage_types: RwLock<DamageTypeRegistry>,
@@ -226,6 +228,7 @@ impl DatapackManager {
             functions: RwLock::new(HashMap::new()),
             function_tags: RwLock::new(HashMap::new()),
             test_instances: RwLock::new(HashMap::new()),
+            server_only_test_instances: RwLock::new(HashSet::new()),
             context_int_providers: RwLock::new(HashMap::new()),
             context_float_providers: RwLock::new(HashMap::new()),
             damage_types: RwLock::new(HashMap::new()),
@@ -279,8 +282,10 @@ impl DatapackManager {
         let mut all_loot_tables: HashMap<String, Arc<DynamicLootTable>> = HashMap::new();
 
         // Embedded test instances are compile-time constants and always load,
-        // so on-disk packs can override them by id.
-        let embedded_count = test_loader::load_embedded_test_instances(&mut all_test_instances);
+        // on-disk packs override them by id.
+        let mut embedded_test_instances: TestInstanceRegistry = HashMap::new();
+        let embedded_count =
+            test_loader::load_embedded_test_instances(&mut embedded_test_instances);
         if embedded_count > 0 {
             info!("Loaded {embedded_count} embedded test instance(s)");
         }
@@ -341,6 +346,16 @@ impl DatapackManager {
             &mut loaded_packs_vec,
         );
 
+        let mut server_only_test_instances = HashSet::new();
+        for (id, instance) in embedded_test_instances {
+            if let std::collections::hash_map::Entry::Vacant(entry) = all_test_instances.entry(id) {
+                if !entry.key().starts_with("minecraft:") {
+                    server_only_test_instances.insert(entry.key().clone());
+                }
+                entry.insert(instance);
+            }
+        }
+
         let damage_type_registry = build_damage_type_registry(all_damage_type_defs);
 
         recipe_manager.set_recipes(all_recipes);
@@ -361,6 +376,10 @@ impl DatapackManager {
             .test_instances
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_test_instances;
+        *self
+            .server_only_test_instances
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = server_only_test_instances;
         *self
             .context_int_providers
             .write()
@@ -1027,8 +1046,13 @@ impl DatapackManager {
             .test_instances
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let server_only = self
+            .server_only_test_instances
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut entries: Vec<_> = test_instances
             .iter()
+            .filter(|(id, _)| !server_only.contains(*id))
             .map(|(id, instance)| to_registry_entry(id.clone(), instance))
             .collect();
         entries.sort_unstable_by(|left, right| left.entry_id.cmp(&right.entry_id));
@@ -3642,5 +3666,82 @@ mod tests {
                 .iter()
                 .any(|r| r.registry_id == "minecraft:wolf_variant")
         );
+    }
+
+    fn sent_entry_ids(manager: &DatapackManager) -> Vec<String> {
+        manager
+            .get_all_synced_registries()
+            .into_iter()
+            .flat_map(|registry| {
+                registry
+                    .registry_entries
+                    .into_iter()
+                    .map(move |entry| format!("{} {}", registry.registry_id, entry.entry_id))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_vanilla_entries_are_sent_without_a_datapack() {
+        let world = tempfile::tempdir().unwrap();
+        let manager = DatapackManager::new();
+        manager.load_all(world.path(), &[], &super::RecipeManager::new());
+
+        let foreign: Vec<_> = sent_entry_ids(&manager)
+            .into_iter()
+            .filter(|line| {
+                line.split_once(' ')
+                    .is_some_and(|(_, id)| id.contains(':') && !id.starts_with("minecraft:"))
+            })
+            .collect();
+
+        assert!(
+            foreign.is_empty(),
+            "{} entries sent to clients, first: {:?}",
+            foreign.len(),
+            &foreign[..foreign.len().min(5)]
+        );
+    }
+
+    #[test]
+    fn datapack_test_entries_override_the_embedded_ones_and_are_sent() {
+        let world = tempfile::tempdir().unwrap();
+        let data = world.path().join("datapacks/tests/data/pumpkin");
+        std::fs::create_dir_all(data.join("test_environment")).unwrap();
+        std::fs::create_dir_all(data.join("test_instance")).unwrap();
+        std::fs::write(
+            world.path().join("datapacks/tests/pack.mcmeta"),
+            r#"{"pack":{"description":""}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("test_environment/environment_with_function.json"),
+            r#"{"type":"minecraft:all_of","definitions":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("test_instance/referenced_environment.json"),
+            r#"{"type":"minecraft:function","environment":"minecraft:default","function":"minecraft:always_pass","structure":"minecraft:empty","max_ticks":7}"#,
+        )
+        .unwrap();
+
+        let manager = DatapackManager::new();
+        manager.load_all(
+            world.path(),
+            &["file/tests".to_owned()],
+            &super::RecipeManager::new(),
+        );
+
+        let sent = sent_entry_ids(&manager);
+        for id in [
+            "minecraft:test_environment pumpkin:environment_with_function",
+            "minecraft:test_instance pumpkin:referenced_environment",
+        ] {
+            assert!(sent.iter().any(|line| line == id), "{id} not sent");
+        }
+        let instance = manager
+            .get_test_instance("pumpkin:referenced_environment")
+            .unwrap();
+        assert_eq!(instance.max_ticks, 7);
     }
 }
