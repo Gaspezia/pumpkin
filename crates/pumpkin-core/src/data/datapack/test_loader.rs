@@ -11,32 +11,44 @@ use tracing::warn;
 
 pub type TestInstanceRegistry = HashMap<String, TestInstance>;
 
-/// Loads test environments into the dynamic registry before on-disk packs.
+/// Loads the `minecraft:` test environments into the dynamic registry before on-disk packs.
+///
+/// The registry is synced to clients, so other embedded environments stay out of it and are
+/// served by [`embedded_test_environment`].
 pub fn load_test_environments<S: std::hash::BuildHasher>(
     registry: &mut HashMap<String, RegistryEntryData, S>,
 ) -> usize {
     let before = registry.len();
     for &id in pumpkin_data::test_environment::all_test_environment_names() {
-        let Some(content) = pumpkin_data::test_environment::get_test_environment_json(id) else {
-            warn!("Test environment '{id}' has no JSON payload");
+        if !id.starts_with("minecraft:") {
             continue;
-        };
-        match serde_json::from_str::<Value>(content) {
-            Ok(value) => {
-                registry.insert(
-                    id.to_owned(),
-                    RegistryEntryData {
-                        entry_id: id.to_owned(),
-                        data: Some(super::dynamic_registry_loader::json_to_registry_nbt_bytes(
-                            &value,
-                        )),
-                    },
-                );
-            }
-            Err(error) => warn!("Failed to parse test environment '{id}': {error}"),
+        }
+        if let Some(data) = embedded_test_environment(id) {
+            registry.insert(
+                id.to_owned(),
+                RegistryEntryData {
+                    entry_id: id.to_owned(),
+                    data: Some(data),
+                },
+            );
         }
     }
     registry.len() - before
+}
+
+/// The registry payload of a test environment embedded in the binary.
+#[must_use]
+pub fn embedded_test_environment(id: &str) -> Option<Box<[u8]>> {
+    let content = pumpkin_data::test_environment::get_test_environment_json(id)?;
+    match serde_json::from_str::<Value>(content) {
+        Ok(value) => Some(super::dynamic_registry_loader::json_to_registry_nbt_bytes(
+            &value,
+        )),
+        Err(error) => {
+            warn!("Failed to parse test environment '{id}': {error}");
+            None
+        }
+    }
 }
 
 /// Loads all test instances embedded in the binary at compile time.
