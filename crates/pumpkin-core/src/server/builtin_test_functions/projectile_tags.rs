@@ -129,8 +129,8 @@ pub(super) async fn test_projectiles_ignore_tagged_entity(
         "minecraft:fishing_bobber",
     ] {
         let untagged = furthest_z(&test, kind, false).await?;
-        // A hooked bobber sits at the villager's own z.
-        if untagged > SELLER_Z + 0.2 {
+        // A bobber still moves on the tick it hooks (about 0.2 past the villager), then sits at its z.
+        if untagged > SELLER_Z + 0.5 {
             failures.push(format!("{kind} without tag went through (z {untagged:.2})"));
         }
         let tagged = furthest_z(&test, kind, true).await?;
