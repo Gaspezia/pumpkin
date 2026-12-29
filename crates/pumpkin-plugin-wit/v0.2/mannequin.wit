@@ -1,8 +1,10 @@
+// Generated from pumpkin-plugin-host by pumpkin-api-compiler.
+@since(version = 0.2.1)
 interface mannequin {
     use common.{hand};
-    use %world.{entity};
-    use text.{text-component};
     use uuid.{uuid};
+    use text.{text-component};
+    use %world.{entity};
 
     /// A single profile property (typically `textures`) with an optional Mojang signature.
     record profile-property {
@@ -19,7 +21,6 @@ interface mannequin {
         properties: list<profile-property>,
     }
 
-    /// The vanilla `minecraft:mannequin` entity (a player-shaped, server-side NPC).
     resource mannequin-entity {
         /// Casts an entity to a mannequin. Returns none if the entity is not a mannequin.
         from-entity: static func(entity: borrow<entity>) -> option<mannequin-entity>;

@@ -18,7 +18,7 @@ pub struct PlayerItemConsumeEvent {
 
     /// The item that takes the place of the consumed one: vanilla's use remainder (empty bottle,
     /// bowl...) or nothing. A plugin can empty or change it (Bukkit `setReplacement`).
-    /// `None` leaves the vanilla remainder (events coming from older hosts do not know the field).
+    /// `None` means that nothing is left.
     pub replacement: Option<ItemStack>,
 }
 

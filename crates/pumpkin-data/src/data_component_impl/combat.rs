@@ -1,5 +1,4 @@
 use super::Digest;
-use crate::Block;
 use crate::Enchantment;
 use crate::attributes::Attributes;
 use crate::damage::DamageType;
@@ -14,9 +13,11 @@ use crate::item::Item;
 use crate::item_stack::ItemStack;
 use crate::sound::Sound;
 use crate::tag::Taggable;
+use crate::{Block, BlockStateId};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::hash::Hash;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -267,28 +268,25 @@ impl DataComponentImpl for AttributeModifiersImpl {
         let mut modifiers = Vec::with_capacity(self.attribute_modifiers.len());
         for m in self.attribute_modifiers.iter() {
             let mut entries = vec![
-                (get_str_hash("type"), namespaced(m.r#type.name)),
-                (get_str_hash("id"), namespaced(&m.id)),
-                (get_str_hash("amount"), get_double_hash(m.amount)),
-                (
-                    get_str_hash("operation"),
-                    get_str_hash(m.operation.to_name()),
-                ),
+                ("type", namespaced(m.r#type.name)),
+                ("id", namespaced(&m.id)),
+                ("amount", get_double_hash(m.amount)),
+                ("operation", get_str_hash(m.operation.to_name())),
             ];
             if !matches!(m.slot, crate::AttributeModifierSlot::Any) {
-                entries.push((get_str_hash("slot"), get_str_hash(slot_to_name(&m.slot))));
+                entries.push(("slot", get_str_hash(slot_to_name(&m.slot))));
             }
             match &m.display {
                 ModifierDisplay::Default => {}
                 ModifierDisplay::Hidden => {
-                    let mut display = [(get_str_hash("type"), get_str_hash("hidden"))];
-                    entries.push((get_str_hash("display"), get_map_hash(&mut display)));
+                    let display = [("type", get_str_hash("hidden"))];
+                    entries.push(("display", get_map_hash(display)));
                 }
                 ModifierDisplay::Override(_) => return 0,
             }
-            modifiers.push(get_map_hash(&mut entries));
+            modifiers.push(get_map_hash(entries));
         }
-        get_list_hash(modifiers.into_iter()) as i32
+        get_list_hash(modifiers) as i32
     }
     default_impl!(AttributeModifiers);
 }
@@ -399,34 +397,67 @@ fn state_matcher_is_valid(matcher: &NbtTag) -> bool {
     }
 }
 
-fn block_predicate_matches(predicate: &NbtTag, block: &Block) -> bool {
-    match predicate {
-        NbtTag::Compound(c) => {
-            if let Some(list) = c.get_list("predicates") {
-                return list.iter().any(|p| block_predicate_matches(p, block));
-            }
-            // TODO: evaluate property and NBT constraints; until then a predicate that has
-            // any matches nothing instead of matching every state of the block.
-            // An empty state predicate matches every state, like vanilla.
-            let has_state = c.get("state").is_some_and(|s| {
-                s.extract_compound()
-                    .is_none_or(|s| !s.child_tags.is_empty())
-            });
-            if has_state || c.get("nbt").is_some() {
-                return false;
-            }
-            if let Some(blocks_tag) = c.get("blocks") {
-                IDSet::<Block>::read(blocks_tag).is_some_and(|idset| match &idset {
-                    IDSet::Tag(tag) => block.is_tagged_with(tag).unwrap_or(false),
-                    IDSet::IDs(blocks) => blocks.iter().any(|b| b.id == block.id),
-                })
-            } else {
-                true
-            }
+fn block_predicate_matches(
+    predicate: &NbtTag,
+    block: &Block,
+    state: Option<BlockStateId>,
+    block_entity: impl Fn() -> Option<NbtCompound>,
+) -> bool {
+    let nbt = OnceCell::new();
+    adventure_predicates(predicate).into_iter().any(|p| {
+        if let Some(blocks) = p.get("blocks")
+            && !IDSet::<Block>::read(blocks).is_some_and(|set| match set {
+                IDSet::Tag(tag) => block.is_tagged_with(&tag).unwrap_or(false),
+                IDSet::IDs(blocks) => blocks.iter().any(|b| b.id == block.id),
+            })
+        {
+            return false;
         }
-        NbtTag::List(list) => list.iter().any(|p| block_predicate_matches(p, block)),
-        _ => false,
+        if let Some(properties) = p.get("state")
+            && !properties.extract_compound().is_some_and(|props| {
+                props.child_tags.iter().all(|(key, matcher)| {
+                    state.is_some_and(|id| matches_property(id, key, matcher))
+                })
+            })
+        {
+            return false;
+        }
+        p.get("nbt").is_none_or(|tag| {
+            tag.extract_compound().is_some_and(|expected| {
+                nbt.get_or_init(&block_entity)
+                    .as_ref()
+                    .is_some_and(|actual| pumpkin_nbt::tag::compare_compound(expected, actual))
+            })
+        })
+    })
+}
+
+fn matches_property(id: BlockStateId, key: &str, matcher: &NbtTag) -> bool {
+    let block = id.to_block();
+    let Some(actual) = block.property_values(id).find(|p| p.key_str() == key) else {
+        return false;
+    };
+    if let Some(value) = matcher.extract_string() {
+        return actual.value_str() == value;
     }
+    let Some(range) = matcher.extract_compound() else {
+        return false;
+    };
+    let compare = |bound: &str| {
+        let value = block.parse_property(key, bound).ok()?;
+        // BooleanProperty lists true first, but Boolean.compare orders false first.
+        if let Ok(current) = actual.value_str().parse::<bool>() {
+            return Some(current.cmp(&bound.parse().ok()?));
+        }
+        let slot = block.property_slot(actual.key())?;
+        Some(slot.index_of(actual)?.cmp(&slot.index_of(value)?))
+    };
+    range
+        .get_string("min")
+        .is_none_or(|min| compare(min).is_some_and(|c| c.is_ge()))
+        && range
+            .get_string("max")
+            .is_none_or(|max| compare(max).is_some_and(|c| c.is_le()))
 }
 
 /// An adventure-mode block predicate, kept as its raw NBT (a compound or list)
@@ -445,7 +476,7 @@ impl CanPlaceOnImpl {
 
     #[must_use]
     pub fn matches_block(&self, block: &Block) -> bool {
-        block_predicate_matches(&self.predicate, block)
+        block_predicate_matches(&self.predicate, block, None, || None)
     }
 }
 impl DataComponentImpl for CanPlaceOnImpl {
@@ -471,7 +502,16 @@ impl CanBreakImpl {
 
     #[must_use]
     pub fn matches_block(&self, block: &Block) -> bool {
-        block_predicate_matches(&self.predicate, block)
+        block_predicate_matches(&self.predicate, block, None, || None)
+    }
+
+    #[must_use]
+    pub fn matches_state(
+        &self,
+        state: BlockStateId,
+        block_entity: impl Fn() -> Option<NbtCompound>,
+    ) -> bool {
+        block_predicate_matches(&self.predicate, state.to_block(), Some(state), block_entity)
     }
 }
 impl DataComponentImpl for CanBreakImpl {
@@ -734,13 +774,13 @@ impl DataComponentImpl for AttackRangeImpl {
             ("hitbox_margin", 0.3),
             ("mob_factor", 1.0),
         ];
-        let mut entries: Vec<(u32, u32)> = FIELDS
+        let entries: Vec<(&str, u32)> = FIELDS
             .iter()
             .zip(self.values())
             .filter(|((_, default), value)| value.to_bits() != default.to_bits())
-            .map(|((name, _), value)| (get_str_hash(name), get_float_hash(value)))
+            .map(|((name, _), value)| (*name, get_float_hash(value)))
             .collect();
-        get_map_hash(&mut entries) as i32
+        get_map_hash(entries) as i32
     }
     default_impl!(AttackRange);
 }

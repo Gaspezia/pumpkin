@@ -6,6 +6,7 @@ mod explosion_knockback;
 mod held_item_broadcast;
 mod hunger_events;
 mod login_and_movement;
+mod passenger_chunk_view;
 mod peaceful_despawn;
 mod player_freed;
 mod player_lookup_transit;
@@ -119,6 +120,10 @@ pub async fn run_bot_tests(
 
     if selected("attributes_on_pairing") {
         attributes_on_pairing::run_attributes_on_pairing_test(server, addr, summary_lines).await?;
+    }
+
+    if selected("passenger_chunk_view") {
+        passenger_chunk_view::run_passenger_chunk_view_test(server, addr, summary_lines).await?;
     }
 
     if selected("embedded_stop") {

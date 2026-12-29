@@ -376,48 +376,36 @@ impl DataComponentImpl for ConsumableImpl {
         // Vanilla `Consumable.CODEC`: a map that leaves out the fields equal to their default.
         let mut entries = Vec::new();
         if self.consume_seconds.to_bits() != 1.6f32.to_bits() {
-            entries.push((
-                get_str_hash("consume_seconds"),
-                get_float_hash(self.consume_seconds),
-            ));
+            entries.push(("consume_seconds", get_float_hash(self.consume_seconds)));
         }
         if self.animation != ConsumeAnimation::Eat {
-            entries.push((
-                get_str_hash("animation"),
-                get_str_hash(self.animation.to_str()),
-            ));
+            entries.push(("animation", get_str_hash(self.animation.to_str())));
         }
         match &self.sound_event {
             // Since 26.4 the sound has no default: a missing one is left out, any other is written.
             None => {}
             Some(IdOr::Id(sound)) => entries.push((
-                get_str_hash("sound"),
+                "sound",
                 get_str_hash(&format!("minecraft:{}", sound.to_name())),
             )),
             Some(IdOr::Value(sound)) => {
-                let mut value = vec![(
-                    get_str_hash("sound_id"),
-                    get_str_hash(sound.sound_name.as_str()),
-                )];
+                let mut value = vec![("sound_id", get_str_hash(sound.sound_name.as_str()))];
                 if let Some(range) = sound.range {
-                    value.push((get_str_hash("range"), get_float_hash(range)));
+                    value.push(("range", get_float_hash(range)));
                 }
-                entries.push((get_str_hash("sound"), get_map_hash(&mut value)));
+                entries.push(("sound", get_map_hash(value)));
             }
         }
         if !self.consume_particles {
             let mut digest = Digest::new();
             digest.update(&[13u8, 0]);
-            entries.push((
-                get_str_hash("has_consume_particles"),
-                digest.finalize() as u32,
-            ));
+            entries.push(("has_consume_particles", digest.finalize() as u32));
         }
         if !self.effects.is_empty() {
             let effects = self.effects.iter().map(|effect| effect.get_hash() as u32);
-            entries.push((get_str_hash("on_consume_effects"), get_list_hash(effects)));
+            entries.push(("on_consume_effects", get_list_hash(effects)));
         }
-        get_map_hash(&mut entries) as i32
+        get_map_hash(entries) as i32
     }
     default_impl!(Consumable);
 }
@@ -756,36 +744,6 @@ impl Hash for PotionDurationScaleImpl {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{DataComponentImpl, PotionDurationScaleImpl};
-    use crate::item::Item;
-
-    #[test]
-    fn potion_duration_scale_round_trips_as_a_float() {
-        let scale = PotionDurationScaleImpl { scale: 0.125 };
-        let encoded = scale.write_data();
-        let decoded = PotionDurationScaleImpl::read_data(&encoded).expect("scale should decode");
-
-        assert_eq!(decoded, scale);
-    }
-
-    #[test]
-    fn generated_arrow_duration_scale_is_data_driven() {
-        let scale = Item::TIPPED_ARROW
-            .components
-            .iter()
-            .find_map(|(id, component)| {
-                (*id == crate::data_component::DataComponent::PotionDurationScale)
-                    .then(|| component.as_any().downcast_ref::<PotionDurationScaleImpl>())
-                    .flatten()
-            })
-            .expect("tipped arrows should have a duration scale");
-
-        assert_eq!(scale.scale, 0.125);
-    }
-}
-
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct SuspiciousStewEffect {
     pub effect: Cow<'static, str>,
@@ -841,4 +799,34 @@ impl DataComponentImpl for SuspiciousStewEffectsImpl {
         digest.finalize() as i32
     }
     default_impl!(SuspiciousStewEffects);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DataComponentImpl, PotionDurationScaleImpl};
+    use crate::item::Item;
+
+    #[test]
+    fn potion_duration_scale_round_trips_as_a_float() {
+        let scale = PotionDurationScaleImpl { scale: 0.125 };
+        let encoded = scale.write_data();
+        let decoded = PotionDurationScaleImpl::read_data(&encoded).expect("scale should decode");
+
+        assert_eq!(decoded, scale);
+    }
+
+    #[test]
+    fn generated_arrow_duration_scale_is_data_driven() {
+        let scale = Item::TIPPED_ARROW
+            .components
+            .iter()
+            .find_map(|(id, component)| {
+                (*id == crate::data_component::DataComponent::PotionDurationScale)
+                    .then(|| component.as_any().downcast_ref::<PotionDurationScaleImpl>())
+                    .flatten()
+            })
+            .expect("tipped arrows should have a duration scale");
+
+        assert_eq!(scale.scale, 0.125);
+    }
 }

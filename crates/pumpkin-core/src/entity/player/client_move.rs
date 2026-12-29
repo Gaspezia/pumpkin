@@ -235,7 +235,7 @@ impl Player {
             entity.horizontal_collision.store(false, Ordering::Relaxed);
             self.apply_and_broadcast_look(requested);
             entity.movement.store(Vector3::default());
-            // Vanilla `handleMovePlayer` (`isPassenger()`): `getChunkSource().move(player)` per packet.
+            // Vanilla `handlePlayerPositionChange` also calls `getChunkSource().move` for a passenger.
             if let Some(player) = self.world().get_player_by_uuid(self.gameprofile.id) {
                 chunker::update_position(&player);
             }
